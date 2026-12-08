@@ -101,7 +101,7 @@ const fullPages=[...story.pages,...story.pages].slice(0,4);
 let runtimeDraft=await call('save_story_brief',{draftId:batchDraft.id,briefRevision:currentBatch.brief_revision,brief:{studio:{scriptPages:Object.fromEntries(fullPages.map((p,i)=>[i,{title:p.title.vi,vi:p.passages.vi,en:p.passages.en}])),decisions:{story:{status:'accepted'},scenes:{status:'accepted'},style:{status:'accepted'},batches:{status:'outdated'}}}}});
 const realFetch=globalThis.fetch;let modelPages,modelEdits,modelCallCount=0,activeModels=0,peakModels=0;
 Object.assign(env,{STUDIO_API_BASE:'https://fixture.invalid/v1',STUDIO_API_KEY:'fixture-only',STUDIO_MODEL:'fixture'});
-globalThis.fetch=async(_url,options)=>{modelCallCount++;const request=JSON.parse(options.body),raw=request.messages[1].content,ctx=JSON.parse(Array.isArray(raw)?raw[0].text:raw),index=ctx.request.page-1;activeModels++;peakModels=Math.max(peakModels,activeModels);await new Promise(resolve=>setTimeout(resolve,index%2===0?40:20));activeModels--;return new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(modelEdits?{pageEdits:modelEdits.filter(e=>e.page===index+1),summary:'Focused art revision'}:{pages:[fullPages[index]],summary:'Fixture page'})},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});};
+globalThis.fetch=async(_url,options)=>{modelCallCount++;const request=JSON.parse(options.body),raw=request.messages[1].content,ctx=JSON.parse(Array.isArray(raw)?raw[0].text:raw),index=ctx.request.page-1;activeModels++;peakModels=Math.max(peakModels,activeModels);await new Promise(resolve=>setTimeout(resolve,index%2===0?40:20));activeModels--;return new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(modelEdits?{pageEdits:modelEdits.filter(e=>e.page===index+1),summary:'Focused art revision'}:{pages:[{...fullPages[index],passages:index===0?{en:['Model changed the text'],vi:['Sai lời kể']}:undefined}],summary:'Fixture page'})},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});};
 async function generatedPair(page,expectStatus=200){modelPages=fullPages.slice(page,page+2);const r=await handleAPI(new Request('https://test/api/drafts/'+runtimeDraft.id+'/generate',{method:'POST',headers:{Origin:'https://test','Content-Type':'application/json'},body:JSON.stringify({briefRevision:runtimeDraft.brief_revision,stage:'batches',page})}),env);assert.equal(r.status,expectStatus);if(expectStatus!==200)return;const events=(await r.text()).trim().split('\n').map(JSON.parse);assert.ok(!events.some(e=>e.type==='error'),JSON.stringify(events));runtimeDraft=events.find(e=>e.type==='done').draft;return (await api('versions/'+runtimeDraft.latest_version)).data;}
 try{
  const first=await generatedPair(0);
@@ -236,3 +236,32 @@ try{
  assert.equal((await api(`jobs/${submitted.data.id}`)).data.status,'complete');
  console.log('PASS: standalone worker finishes generation and native-rendered prototype inspection without a browser connection.');
 }finally{globalThis.fetch=realFetch;}
+
+// A transient provider error retries the same durable job, retaining its good page.
+const retryDraft=await call('create_story_draft',{title:'Automatic retry fixture',idea:'Recover without reopening a browser.'});
+const retryBrief=await call('save_story_brief',{draftId:retryDraft.id,briefRevision:1,brief:{studio:{scriptPages:Object.fromEntries(fullPages.slice(0,2).map((p,i)=>[i,{title:p.title.vi,vi:p.passages.vi,en:p.passages.en}])),decisions:{story:{status:'accepted'},scenes:{status:'accepted'},style:{status:'accepted'},batches:{status:'outdated'}}}}});
+let retryCalls=[],failProvider=true;
+globalThis.fetch=async(url,options)=>{const ctx=JSON.parse(JSON.parse(options.body).messages[1].content),page=ctx.request.page;retryCalls.push(page);if(page===2&&failProvider)return new Response('Unavailable',{status:503});return Response.json({choices:[{message:{content:JSON.stringify({pages:[{...fullPages[page-1],passages:undefined}],summary:'Retry fixture'})}}]});};
+try{
+ await api(`drafts/${retryDraft.id}/jobs`,'POST',{requestId:'automatic-retry-fixture-001',stage:'batches',page:0,briefRevision:retryBrief.brief_revision});
+ let lease=(await worker('claim')).data;
+ let result=(await worker('advance',lease)).data;
+ assert.equal(result.status,'running');assert.equal(result.state.retryCount,1);assert.ok(result.state.retryAt>Date.now());
+ assert.equal((await worker('advance',lease)).data.waiting,true);assert.deepEqual(retryCalls,[1,2]);
+ const saved=(await api(`drafts/${retryDraft.id}`)).data;assert.equal(Object.keys(saved.brief.runtime.partial.pages).length,1);
+ // Restart during backoff: retry state survives, then only the missing page runs.
+ result.state.retryAt=0;db.prepare('UPDATE studio_jobs SET state=?,lease_until=0 WHERE id=?').run(JSON.stringify(result.state),lease.id);
+ lease=(await worker('claim')).data;failProvider=false;
+ result=(await worker('advance',lease)).data;assert.equal(result.status,'complete',JSON.stringify(result));assert.deepEqual(retryCalls,[1,2,2]);
+ console.log('PASS: HTTP 503 retries automatically after durable backoff and worker restart; saved page reused.');
+}finally{globalThis.fetch=realFetch;}
+for(const status of [401,503]){
+ const d=await call('create_story_draft',{title:'Retry bound fixture',idea:'Provider failure fixture.'});let calls=0;
+ globalThis.fetch=async()=>{calls++;return new Response('Fixture',{status});};
+ try{
+  await api(`drafts/${d.id}/jobs`,'POST',{requestId:'retry-bound-fixture-'+status,stage:'story',page:0,briefRevision:1});const lease=(await worker('claim')).data;
+  let result;for(let i=0;i<(status===503?4:1);i++){result=(await worker('advance',lease)).data;if(result.state.retryAt){result.state.retryAt=0;db.prepare('UPDATE studio_jobs SET state=? WHERE id=?').run(JSON.stringify(result.state),lease.id);}}
+  assert.equal(result.status,'failed');assert.equal(calls,status===503?4:1);
+ }finally{globalThis.fetch=realFetch;}
+}
+console.log('PASS: retries capped at three; authentication errors do not retry.');

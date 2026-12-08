@@ -137,7 +137,7 @@ async function watchBackground(job){
  const targetId=job.draftId;
  for(;;){
   const phase=job.state?.phase;
-  const label=job.status==='queued'?'Queued for background preparation':phase==='narration'?'Saving narration · '+(job.state.audio?.ready||0)+' of '+(job.state.audio?.total||'…')+' recordings':phase==='inspect'?'Inspecting visual prototypes':job.progress?.label||'Preparing your proposal';
+  const label=job.state?.retryMessage|| (job.status==='queued'?'Queued for background preparation':phase==='narration'?'Saving narration · '+(job.state.audio?.ready||0)+' of '+(job.state.audio?.total||'…')+' recordings':phase==='inspect'?'Inspecting visual prototypes':job.progress?.label||'Preparing your proposal');
   updateProgress({...job.progress,label,jobId:job.id,startedAt:job.startedAt,phase:phase==='narration'?'audio':phase==='inspect'?'check':'prepare',streaming:false,background:true,lastServerAt:Date.now()});
   if(['complete','failed'].includes(job.status))break;
   await new Promise(resolve=>setTimeout(resolve,2000));

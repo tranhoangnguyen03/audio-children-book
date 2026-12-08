@@ -76,7 +76,8 @@ export async function generateCheckpoint(env:any,input:any){
      let result;
      if(reviseArt){insist(Array.isArray(unit.pageEdits)&&unit.pageEdits.length<=1,'Return only the requested artwork edit.',502);result=structuredClone(v.story.pages[index]);if(unit.pageEdits.length){insist(unit.pageEdits[0].page===index+1,'Artwork edit names the wrong page.',502);result.art=unit.pageEdits[0].art;}}
      else{insist(unit.pages?.length===1,'Return only the requested illustrated page.',502);result=unit.pages[0];}
-     for(const lang of ['en','vi'])insist(JSON.stringify(result.passages?.[lang])===JSON.stringify(script[index][lang]),'The illustrations changed approved narration. This page was not saved.',502);
+     // Narration belongs to the approved script, never to the illustration response.
+     result.passages=structuredClone({en:script[index].en,vi:script[index].vi});
      validateStory({title:{en:d.title,vi:d.title},description:{en:d.brief.idea,vi:d.brief.idea},renderer:'paper-layers',pages:[result]});
      job.partial.pages[key]=result;job.partial.summaries[key]=unit.summary;
      state.status='saved';state.elapsedMs=Date.now()-started;reportPages('Page '+(index+1)+' saved');await persist();
@@ -128,7 +129,7 @@ export async function generateCheckpoint(env:any,input:any){
    const message=e instanceof Problem?e.message:'Preparation stopped unexpectedly. Your saved work is kept. Refresh saved work before retrying.';
    const run=history('failed',{errorCode,error:message,providerStatus:e instanceof ModelError?e.providerStatus:undefined});console.error('studio.run',JSON.stringify(run));
    try{const current=await getDraft(env,d.id);if(current.brief_revision===locked.brief_revision)await saveBrief(env,{draftId:d.id,briefRevision:current.brief_revision,brief:{runtime:{...job,status:'failed',error:message,errorCode,finishedAt:run.finishedAt,progress:{...live}},runtimeRuns:runs(run)}});}catch{}
-   send({type:'error',message,errorCode,jobId:job.id,savedUnits:Object.keys(job.partial?.pages||{}).length});
+   send({type:'error',message,errorCode,providerStatus:e instanceof ModelError?e.providerStatus:undefined,jobId:job.id,savedUnits:Object.keys(job.partial?.pages||{}).length});
   }
   finally{clearInterval(timer);try{controller.close();}catch{}}})();
  }});

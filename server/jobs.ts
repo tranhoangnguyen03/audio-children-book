@@ -1,5 +1,6 @@
 import {insist,Problem} from './story';
 import {one,getDraft,getVersion,audioStatus,narrate} from './store';
+import {ModelError} from './model';
 import {generateCheckpoint,inspectFrames} from './runtime';
 const now=()=>new Date().toISOString();
 export const backgroundReady=(env:any)=>env.STUDIO_BACKGROUND_JOBS==='true'&&!!env.STUDIO_WORKER_KEY;
@@ -33,6 +34,8 @@ export async function workerAction(env:any,action:string,input:any){
  const save=async(status='running',error:string|null=null)=>{
   const result=await env.DB.prepare('UPDATE studio_jobs SET state=?,status=?,error=?,updated_at=? WHERE id=? AND lease_token=? AND lease_until>?').bind(JSON.stringify(state),status,error,now(),j.id,input.token,Date.now()).run();insist(result.meta.changes===1,'Worker lease expired.',409);return jobStatus(env,j.id);
  };
+ if(state.retryAt&&Date.now()<state.retryAt)return {waiting:true};
+ delete state.retryAt;
  try{
   let d=await getDraft(env,j.draft_id);
   if(state.phase==='generate'){
@@ -41,10 +44,10 @@ export async function workerAction(env:any,action:string,input:any){
    if(!(prior?.id===runId&&['complete','needs_input'].includes(prior.status))){
     if(prior?.status==='running'&&Date.now()-Date.parse(prior.updatedAt||prior.startedAt)<330000)return {waiting:true};
     const response=await generateCheckpoint(env,{...request,draftId:j.draft_id,briefRevision:prior?.id===runId?d.brief_revision:state.round===0?request.briefRevision:d.brief_revision,message:state.message,frames:state.frames||undefined,resume:prior?.id===runId||request.resume===true,backgroundJobId:runId});
-    const reader=response.body!.getReader(),decoder=new TextDecoder();let buffer='',failure='';
-    const consume=(line:string)=>{if(!line.trim())return;const event=JSON.parse(line);if(event.type==='error')failure=event.message;};
+    const reader=response.body!.getReader(),decoder=new TextDecoder();let buffer='',failure:any=null;
+    const consume=(line:string)=>{if(!line.trim())return;const event=JSON.parse(line);if(event.type==='error')failure=event;};
     while(true){const r=await reader.read();if(r.done)break;buffer+=decoder.decode(r.value,{stream:true});let end;while((end=buffer.indexOf('\n'))>=0){consume(buffer.slice(0,end));buffer=buffer.slice(end+1);}}if(buffer.trim())consume(buffer);
-    if(failure)throw new Problem(502,failure);d=await getDraft(env,j.draft_id);
+    if(failure)throw new ModelError(failure.errorCode,failure.message,0,0,failure.providerStatus);d=await getDraft(env,j.draft_id);
    }
    if(d.brief.runtime?.status==='needs_input')return save('complete');
    state.versionId=d.latest_version;
@@ -66,8 +69,19 @@ export async function workerAction(env:any,action:string,input:any){
    if(audio.ready<audio.total){const next=await narrate(env,{versionId:v.id,count:2});state.audio={ready:next.ready,total:next.total};}
    if(state.audio.ready===state.audio.total)state.phase='done';
   }
+  delete state.retryCount;delete state.retryMessage;
   return save(state.phase==='done'?'complete':'running');
- }catch(e){if(e instanceof Problem&&e.message==='Worker lease expired.')throw e;return save('failed',e instanceof Error?e.message:'Background preparation failed. Saved work is kept.');}
+ }catch(e){
+  if(e instanceof Problem&&e.message==='Worker lease expired.')throw e;
+  const transient=e instanceof ModelError&&(['model_timeout','connection_lost','provider_stream'].includes(e.code)||(e.code==='provider_http'&&[408,429,500,502,503,504].includes(e.providerStatus||0)));
+  if(transient&&(state.retryCount||0)<3){
+   state.retryCount=(state.retryCount||0)+1;state.retryAt=Date.now()+[10000,30000,60000][state.retryCount-1];
+   state.retryMessage='Temporary story service error. Retrying automatically ('+state.retryCount+'/3). Completed work is saved.';
+   return save();
+  }
+  delete state.retryMessage;
+  return save('failed',e instanceof Error?e.message:'Background preparation failed. Saved work is kept.');
+ }
 }
 
 // Keep the server-to-worker request active during a long provider call. This
