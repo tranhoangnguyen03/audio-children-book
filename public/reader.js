@@ -203,7 +203,8 @@ function advance() {
     completed = true;
     saveProgress();
     stopReading();
-    location.href = previewId ? '/studio.html?draft=' + story.id : './';
+    if(previewId){$('next').textContent='Preview complete';$('next').disabled=true;$('restart').hidden=false;return;}
+    location.href = './';
     return;
   }
   turn(page + 1);
