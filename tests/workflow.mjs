@@ -99,12 +99,15 @@ console.log('PASS: parent can approve without model QA or narration; batch inspe
 const currentBatch=await call('get_story_draft',{draftId:batchDraft.id});
 const fullPages=[...story.pages,...story.pages].slice(0,4);
 let runtimeDraft=await call('save_story_brief',{draftId:batchDraft.id,briefRevision:currentBatch.brief_revision,brief:{studio:{scriptPages:Object.fromEntries(fullPages.map((p,i)=>[i,{title:p.title.vi,vi:p.passages.vi,en:p.passages.en}])),decisions:{story:{status:'accepted'},scenes:{status:'accepted'},style:{status:'accepted'},batches:{status:'outdated'}}}}});
-const realFetch=globalThis.fetch;let modelPages,modelEdits,modelCallCount=0;
+const realFetch=globalThis.fetch;let modelPages,modelEdits,modelCallCount=0,activeModels=0,peakModels=0;
 Object.assign(env,{STUDIO_API_BASE:'https://fixture.invalid/v1',STUDIO_API_KEY:'fixture-only',STUDIO_MODEL:'fixture'});
-globalThis.fetch=async(_url,options)=>{modelCallCount++;const request=JSON.parse(options.body),raw=request.messages[1].content,ctx=JSON.parse(Array.isArray(raw)?raw[0].text:raw),index=ctx.request.page-1;return new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(modelEdits?{pageEdits:modelEdits.filter(e=>e.page===index+1),summary:'Focused art revision'}:{pages:[fullPages[index]],summary:'Fixture page'})},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});};
+globalThis.fetch=async(_url,options)=>{modelCallCount++;const request=JSON.parse(options.body),raw=request.messages[1].content,ctx=JSON.parse(Array.isArray(raw)?raw[0].text:raw),index=ctx.request.page-1;activeModels++;peakModels=Math.max(peakModels,activeModels);await new Promise(resolve=>setTimeout(resolve,index%2===0?40:20));activeModels--;return new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(modelEdits?{pageEdits:modelEdits.filter(e=>e.page===index+1),summary:'Focused art revision'}:{pages:[fullPages[index]],summary:'Fixture page'})},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});};
 async function generatedPair(page,expectStatus=200){modelPages=fullPages.slice(page,page+2);const r=await handleAPI(new Request('https://test/api/drafts/'+runtimeDraft.id+'/generate',{method:'POST',headers:{Origin:'https://test','Content-Type':'application/json'},body:JSON.stringify({briefRevision:runtimeDraft.brief_revision,stage:'batches',page})}),env);assert.equal(r.status,expectStatus);if(expectStatus!==200)return;const events=(await r.text()).trim().split('\n').map(JSON.parse);assert.ok(!events.some(e=>e.type==='error'),JSON.stringify(events));runtimeDraft=events.find(e=>e.type==='done').draft;return (await api('versions/'+runtimeDraft.latest_version)).data;}
 try{
  const first=await generatedPair(0);
+ assert.equal(peakModels,2,'The page requests still ran sequentially');
+ assert.equal(modelCallCount,2,'Parallel generation added model calls');
+ assert.deepEqual(first.story.pages,fullPages.slice(0,2),'Out-of-order completion changed page order');
  assert.equal(first.story.pages.length,2,'A rebuild retained obsolete later pages');
  await generatedPair(2,409);
  runtimeDraft=await call('save_story_brief',{draftId:runtimeDraft.id,briefRevision:runtimeDraft.brief_revision,brief:{studio:{...runtimeDraft.brief.studio,batchQA:{...runtimeDraft.brief.studio.batchQA,[first.id+':0']:{status:'passed',page:0,count:2}}}}});
@@ -128,7 +131,7 @@ try{
  for(const i of [0,1,3])assert.deepEqual(revised.story.pages[i],second.story.pages[i],'Focused art revision changed an untouched page');
  assert.deepEqual(await passages(revised.story),await passages(second.story),'Art revision invalidated cached narration');
  assert.equal(runtimeDraft.brief.studio.batchQA[revised.id+':2'].status,'pending');
- // Fail page two after page one is saved, then resume without regenerating page one.
+ // Fail page two while page one is still running; let page one save, then resume only page two.
  modelEdits=null;let calls=[];let failSecond=true;const fixtureFetch=globalThis.fetch;
  globalThis.fetch=async(url,opts)=>{const input=JSON.parse(opts.body),raw=input.messages[1].content,ctx=JSON.parse(Array.isArray(raw)?raw[0].text:raw);calls.push(ctx.request.page);if(ctx.request.page===2&&failSecond)throw new DOMException('timed out','TimeoutError');return fixtureFetch(url,opts);};
  async function resumePair(resume=false){const response=await handleAPI(new Request('https://test/api/drafts/'+runtimeDraft.id+'/generate',{method:'POST',headers:{Origin:'https://test','Content-Type':'application/json'},body:JSON.stringify({briefRevision:runtimeDraft.brief_revision,stage:'batches',page:0,resume})}),env);const events=(await response.text()).trim().split('\n').map(JSON.parse);runtimeDraft=(await api('drafts/'+runtimeDraft.id)).data;return events;}
@@ -141,3 +144,35 @@ try{
  assert.ok(resumed.some(e=>e.type==='status'&&e.message==='Reusing saved page 1'));
 }finally{globalThis.fetch=realFetch;}
 console.log('PASS: changed-story rebuild, parent gate, batch append and preservation of unchanged inspected pages.');
+
+// Exercise narration concurrency, duplicate passage reuse and partial failure without paid calls.
+const audioDraft=await call('create_story_draft',{title:'Narration concurrency test',idea:'A short voice test.'});
+const audioStory=structuredClone(story);
+for(const lang of ['en','vi'])audioStory.pages[0].passages[lang]=audioStory.pages[0].passages[lang].map(t=>'Concurrency test: '+t);
+audioStory.pages=[audioStory.pages[0],structuredClone(audioStory.pages[0])];
+const audioVersion=await call('save_story_version',{draftId:audioDraft.id,briefRevision:1,baseVersionId:null,story:audioStory});
+const uniqueAudio=new Set((await passages(audioStory)).map(p=>p.hash));
+const audioCalls=new Map(),storedAudio=new Set();let activeAudio=0,peakAudio=0,failAudio=true;
+env.ELEVENLABS_API_KEY='fixture-only';env.BUCKET={async put(key){storedAudio.add(key);}};
+const firstText='[warmly] '+audioStory.pages[0].passages.en[0];
+globalThis.fetch=async(url,options)=>{
+ assert.ok(url.startsWith('https://api.elevenlabs.io/'));
+ const {text}=JSON.parse(options.body);audioCalls.set(text,(audioCalls.get(text)||0)+1);
+ activeAudio++;peakAudio=Math.max(peakAudio,activeAudio);
+ await new Promise(resolve=>setTimeout(resolve,text===firstText?5:25));activeAudio--;
+ if(text===firstText&&failAudio){failAudio=false;return new Response('',{status:503});}
+ return new Response(new Uint8Array([1,2,3]),{headers:{'Content-Type':'audio/mpeg'}});
+};
+try{
+ const failed=await api(`drafts/${audioDraft.id}/narrate`,'POST',{versionId:audioVersion.versionId});
+ assert.equal(failed.status,502);assert.equal(storedAudio.size,1,'A sibling audio failure lost the successful recording');
+ assert.equal(peakAudio,2,'Narration requests still ran sequentially');
+ let readiness=(await api(`versions/${audioVersion.versionId}/readiness`)).data;
+ while(readiness.ready<readiness.total){const result=await api(`drafts/${audioDraft.id}/narrate`,'POST',{versionId:audioVersion.versionId});assert.equal(result.status,200);readiness=result.data;}
+ assert.equal(storedAudio.size,uniqueAudio.size);
+ assert.equal([...audioCalls.values()].reduce((a,b)=>a+b,0),uniqueAudio.size+1,'Duplicate passages or cached clips were regenerated');
+ const before=[...audioCalls.values()].reduce((a,b)=>a+b,0);
+ await api(`drafts/${audioDraft.id}/narrate`,'POST',{versionId:audioVersion.versionId});
+ assert.equal([...audioCalls.values()].reduce((a,b)=>a+b,0),before,'A fully cached narration made a provider call');
+ console.log('PASS: two concurrent page requests, ordered results, resume only failed work; two concurrent audio clips, saved successes and no duplicate/cached generation.');
+}finally{globalThis.fetch=realFetch;}

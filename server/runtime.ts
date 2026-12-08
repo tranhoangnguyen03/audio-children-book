@@ -34,46 +34,56 @@ export async function generateCheckpoint(env:any,input:any){
   let live:any={label:'Connecting to the story service',unit:1,total:1,receivedChars:0,lastModelAt:null};let lastSent=0;
   const progress=(extra:any={})=>{live={...live,...extra};send({type:'status',message:live.label,jobId:job.id,startedAt:job.startedAt,elapsedMs:Date.now()-Date.parse(job.startedAt),...live});};
   progress();timer=setInterval(()=>progress({heartbeat:true}),5000);
-  const history=(status:string,extra:any={})=>({id:job.id,stage,page,intent:job.intent,model:job.model,startedAt:job.startedAt,finishedAt:new Date().toISOString(),elapsedMs:Date.now()-Date.parse(job.startedAt),status,unit:live.unit,total:live.total,receivedChars:live.receivedChars,...extra});
+  const history=(status:string,extra:any={})=>({id:job.id,stage,page,intent:job.intent,model:job.model,startedAt:job.startedAt,finishedAt:new Date().toISOString(),elapsedMs:Date.now()-Date.parse(job.startedAt),status,unit:live.unit,total:live.total,receivedChars:live.receivedChars,pages:live.pages,...extra});
   const runs=(run:any)=>[...(d.brief.runtimeRuns||[]),run].slice(-40);
-  const persist=async()=>{job.updatedAt=new Date().toISOString();locked=await saveBrief(env,{draftId:d.id,briefRevision:locked.brief_revision,brief:{runtime:{...job,progress:{...live}}}});};
+  // Model work overlaps; revisioned database writes must stay in order.
+  let saves=Promise.resolve();
+  const persist=()=>{saves=saves.then(async()=>{job.updatedAt=new Date().toISOString();locked=await saveBrief(env,{draftId:d.id,briefRevision:locked.brief_revision,brief:{runtime:{...job,progress:{...live}}}});});return saves;};
   (async()=>{try{
    const promptBrief=structuredClone(d.brief);delete promptBrief.runtime;delete promptBrief.runtimeRuns;
    if(promptBrief.studio){
-    delete promptBrief.studio.scriptPages; // Supplied once in script below.
+    if(promptBrief.studio.scriptPages)delete promptBrief.scriptStoryboard; // The accepted script is supplied below.
+    delete promptBrief.studio.scriptPages;
     promptBrief.studio.batchQA={}; // Historical model critiques do not steer parent-reviewed page pairs.
     promptBrief.studio.decisions=Object.fromEntries(Object.entries(promptBrief.studio.decisions||{}).filter(([key])=>!key.startsWith('batch:')));
    }
    const context={title:d.title,brief:promptBrief,script,feedback:d.feedback,request:{stage,page:page+1,message},existingPages:stage==='batches'?v?.story.pages.slice(Math.max(0,page-1),page+2):undefined};
-   const runModel=async(format:string,ctx:any,frames:any[]=[])=>modelJSON(env,[{role:'system',content:systemPrompt+'\n'+format+(['style','batches'].includes(stage)?'\n'+paperFormat:'')},{role:'user',content:frames.length?[{type:'text',text:JSON.stringify({...ctx,frameLabels:frames.map((f:any)=>f.label)})},...frames.map((f:any)=>({type:'image_url',image_url:{url:f.image}}))]:JSON.stringify(ctx)}],n=>{live.receivedChars=n;live.lastModelAt=new Date().toISOString();if(Date.now()-lastSent>1500){lastSent=Date.now();progress();}});
+   const runModel=async(format:string,ctx:any,frames:any[]=[],onProgress?:(n:number)=>void)=>modelJSON(env,[{role:'system',content:systemPrompt+'\n'+format+(['style','batches'].includes(stage)?'\n'+paperFormat:'')},{role:'user',content:frames.length?[{type:'text',text:JSON.stringify({...ctx,frameLabels:frames.map((f:any)=>f.label)})},...frames.map((f:any)=>({type:'image_url',image_url:{url:f.image}}))]:JSON.stringify(ctx)}],n=>{if(onProgress){onProgress(n);return;}live.receivedChars=n;live.lastModelAt=new Date().toISOString();if(Date.now()-lastSent>1500){lastSent=Date.now();progress();}});
    let content:any;
    if(stage==='batches'){
     const count=Math.min(2,script.length-page);
     const signature=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({context,reviseArt}))))).map(b=>b.toString(16).padStart(2,'0')).join('');
     const oldPartial=resuming?d.brief.runtime?.partial:null;
     job.partial=oldPartial?.signature===signature?structuredClone(oldPartial):{signature,pages:{},summaries:{}};
-    for(let offset=0;offset<count;offset++){
+    const pageProgress=Array.from({length:count},(_,offset)=>({page:page+offset+1,status:job.partial.pages[String(page+offset)]?'saved':'drawing',receivedChars:0,elapsedMs:0}));
+    const reportPages=(label?:string)=>progress({label:label||live.label,total:count,unit:null,pages:pageProgress.map(p=>({...p})),savedUnits:Object.keys(job.partial.pages).length,receivedChars:pageProgress.reduce((n,p)=>n+p.receivedChars,0)});
+    reportPages((reviseArt?'Revising':'Illustrating')+' pages '+(page+1)+(count>1?'–'+(page+count)+' in parallel':''));await persist();
+    const results=await Promise.allSettled(Array.from({length:count},async(_,offset)=>{
      const index=page+offset,key=String(index);
-     if(job.partial.pages[key]){progress({label:'Reusing saved page '+(index+1),unit:offset+1,total:count,savedUnits:Object.keys(job.partial.pages).length});continue;}
-     progress({label:(reviseArt?'Revising':'Illustrating')+' page '+(index+1)+' of '+script.length,unit:offset+1,total:count,savedUnits:Object.keys(job.partial.pages).length,receivedChars:0,lastModelAt:null});await persist();
+     if(job.partial.pages[key]){reportPages('Reusing saved page '+(index+1));return;}
+     const started=Date.now(),state=pageProgress[offset];
+     try{
      const ctx={...context,request:{...context.request,page:index+1,count:1},existingPages:v?.story.pages[index]?[{page:index+1,...v.story.pages[index]}]:undefined};
      const frames=(input.frames||[]).filter((f:any)=>f.label.startsWith('Page '+(index+1)+','));
      const format=reviseArt?batchRevisionFormat+'\nFor THIS request revise only page '+(index+1)+'. Return pageEdits:[] if this page does not need changes.':stageFormats.batches+'\nFor THIS request return pages containing EXACTLY ONE page: page '+(index+1)+'. The parent still reviews a two-page pair; the other page is prepared separately.';
-     const unit=await runModel(format,ctx,frames);text(unit.summary,'Page summary',2000);
+     const unit=await runModel(format,ctx,frames,n=>{state.receivedChars=n;state.elapsedMs=Date.now()-started;live.lastModelAt=new Date().toISOString();if(Date.now()-lastSent>1500){lastSent=Date.now();reportPages();}});text(unit.summary,'Page summary',2000);
      let result;
      if(reviseArt){insist(Array.isArray(unit.pageEdits)&&unit.pageEdits.length<=1,'Return only the requested artwork edit.',502);result=structuredClone(v.story.pages[index]);if(unit.pageEdits.length){insist(unit.pageEdits[0].page===index+1,'Artwork edit names the wrong page.',502);result.art=unit.pageEdits[0].art;}}
      else{insist(unit.pages?.length===1,'Return only the requested illustrated page.',502);result=unit.pages[0];}
      for(const lang of ['en','vi'])insist(JSON.stringify(result.passages?.[lang])===JSON.stringify(script[index][lang]),'The illustrations changed approved narration. This page was not saved.',502);
      validateStory({title:{en:d.title,vi:d.title},description:{en:d.brief.idea,vi:d.brief.idea},renderer:'paper-layers',pages:[result]});
      job.partial.pages[key]=result;job.partial.summaries[key]=unit.summary;
-     progress({label:'Page '+(index+1)+' saved',savedUnits:Object.keys(job.partial.pages).length});await persist();
-    }
-    content={pages:Array.from({length:count},(_,i)=>job.partial.pages[String(page+i)]),summary:Object.values(job.partial.summaries).join(' ').slice(0,3900)};
+     state.status='saved';state.elapsedMs=Date.now()-started;reportPages('Page '+(index+1)+' saved');await persist();
+     }catch(e){state.status='failed';state.elapsedMs=Date.now()-started;reportPages('Page '+(index+1)+' paused; keeping completed work');throw e;}
+    }));
+    // Let the other page finish and save even when one request fails.
+    const failed=results.find(r=>r.status==='rejected');if(failed?.status==='rejected')throw failed.reason;
+    content={pages:Array.from({length:count},(_,i)=>job.partial.pages[String(page+i)]),summary:Array.from({length:count},(_,i)=>job.partial.summaries[String(page+i)]).join(' ').slice(0,3900)};
    }else{
     progress({label:{story:'Writing the bilingual story',scenes:'Planning character actions',style:'Drawing cast and visual studies'}[stage],unit:1,total:1});
     content=await runModel(stageFormats[stage],context,input.frames||[]);
    }
-   progress({label:'Checking and saving the proposal'});
+   progress({label:'Saving the proposal'});
 
    const current=await getDraft(env,d.id);insist(current.brief_revision===locked.brief_revision,'The draft changed during generation. Refresh before trying again.',409);
    const studio=structuredClone(d.brief.studio||{decisions:{}});studio.decisions||={};let patch:any={},resultVersion:any=null;
