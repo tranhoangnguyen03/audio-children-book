@@ -23,3 +23,5 @@ Performance: page generation uses at most two concurrent model requests within t
 ## Background mode
 
 A persistent D1 job queue and a separately hosted Node worker are available behind `STUDIO_BACKGROUND_JOBS=true`. Until that flag and the worker secret are configured, the browser-driven flow above remains active. See `runner/README.md` for installation, exact recovery behavior and live acceptance checks. Do not describe a deployment as durable until the worker is running and the closed-browser test passes.
+
+Stage 3 synthesis uses a shared dynamic batch plan capped at five first-pass rounds. Existing generated ranges stay intact; remaining pages are divided across the remaining rounds. Each batch uses at most two simultaneous model requests. Parent-requested revisions are separate from the first-pass round count. The preview, approval, page ranges and generation use the same plan.

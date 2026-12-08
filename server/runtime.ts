@@ -1,3 +1,4 @@
+import {batchPlan} from '../public/batches.js';
 import {insist,text,Problem,validateStory} from './story';
 import {getDraft,getVersion,saveBrief,saveVersion} from './store';
 import {modelJSON,modelReady,ModelError} from './model';
@@ -22,8 +23,11 @@ export async function generateCheckpoint(env:any,input:any){
  if(stage==='batches'&&d.brief.studio?.decisions?.batches?.status==='outdated')insist(page===0,'Start the updated story with its first page batch.',409);
  if(stage==='batches')insist(page>=0&&page<script.length&&page<=(v?.story.pages.length||0),'Choose the next batch or an existing one.');
  if(input.frames)validateFrames(input.frames);
- const reviseArt=stage==='batches'&&!!input.frames&&d.brief.studio?.decisions?.batches?.status!=='outdated'&&!!v&&v.story.pages.length>=Math.min(page+2,script.length);
- if(stage==='batches'&&page>0&&page===v?.story.pages.length)insist(d.brief.studio?.decisions?.['batch:'+v.id+':'+(page-2)]?.status==='accepted','Approve the previous page pair before preparing the next one.',409);
+ const plan=batchPlan(script.length,v,d.brief.studio),batch=plan.find(b=>b.page===page);
+ if(stage==='batches')insist(batch,'Choose the start of a planned batch.');
+ const batchSize=batch?.count||2;
+ const reviseArt=stage==='batches'&&!!input.frames&&d.brief.studio?.decisions?.batches?.status!=='outdated'&&!!v&&v.story.pages.length>=Math.min(page+batchSize,script.length);
+ if(stage==='batches'&&page>0&&page===v?.story.pages.length)insist(d.brief.studio?.decisions?.['batch:'+v.id+':'+(plan[plan.findIndex(b=>b.page===page)-1]?.page)]?.status==='accepted','Approve the previous batch before preparing the next one.',409);
  const resuming=input.resume===true&&d.brief.runtime?.stage===stage&&d.brief.runtime?.page===page&&['failed','running'].includes(d.brief.runtime?.status);
  const message=resuming?d.brief.runtime.message||'':typeof input.message==='string'?input.message.trim():'';insist(message.length<=4000,'Keep direction under 4000 characters.');
  const job:any={id:input.backgroundJobId||crypto.randomUUID(),stage,page,status:'running',startedAt:new Date().toISOString(),updatedAt:new Date().toISOString(),message,intent:resuming?'resume':message?'revise':'prepare',model:env.STUDIO_MODEL};
@@ -47,25 +51,27 @@ export async function generateCheckpoint(env:any,input:any){
     promptBrief.studio.batchQA={}; // Historical model critiques do not steer parent-reviewed page pairs.
     promptBrief.studio.decisions=Object.fromEntries(Object.entries(promptBrief.studio.decisions||{}).filter(([key])=>!key.startsWith('batch:')));
    }
-   const context={title:d.title,brief:promptBrief,script,feedback:d.feedback,request:{stage,page:page+1,message},existingPages:stage==='batches'?v?.story.pages.slice(Math.max(0,page-1),page+2):undefined};
+   const context={title:d.title,brief:promptBrief,script,feedback:d.feedback,request:{stage,page:page+1,message},existingPages:stage==='batches'?v?.story.pages.slice(Math.max(0,page-1),page+batchSize):undefined};
    const runModel=async(format:string,ctx:any,frames:any[]=[],onProgress?:(n:number)=>void)=>modelJSON(env,[{role:'system',content:systemPrompt+'\n'+format+(['style','batches'].includes(stage)?'\n'+paperFormat:'')},{role:'user',content:frames.length?[{type:'text',text:JSON.stringify({...ctx,frameLabels:frames.map((f:any)=>f.label)})},...frames.map((f:any)=>({type:'image_url',image_url:{url:f.image}}))]:JSON.stringify(ctx)}],n=>{if(onProgress){onProgress(n);return;}live.receivedChars=n;live.lastModelAt=new Date().toISOString();if(Date.now()-lastSent>1500){lastSent=Date.now();progress();}});
    let content:any;
    if(stage==='batches'){
-    const count=Math.min(2,script.length-page);
+    const count=batchSize;
     const signature=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({context,reviseArt}))))).map(b=>b.toString(16).padStart(2,'0')).join('');
     const oldPartial=resuming?d.brief.runtime?.partial:null;
     job.partial=oldPartial?.signature===signature?structuredClone(oldPartial):{signature,pages:{},summaries:{}};
     const pageProgress=Array.from({length:count},(_,offset)=>({page:page+offset+1,status:job.partial.pages[String(page+offset)]?'saved':'drawing',receivedChars:0,elapsedMs:0}));
     const reportPages=(label?:string)=>progress({label:label||live.label,total:count,unit:null,pages:pageProgress.map(p=>({...p})),savedUnits:Object.keys(job.partial.pages).length,receivedChars:pageProgress.reduce((n,p)=>n+p.receivedChars,0)});
     reportPages((reviseArt?'Revising':'Illustrating')+' pages '+(page+1)+(count>1?'–'+(page+count)+' in parallel':''));await persist();
-    const results=await Promise.allSettled(Array.from({length:count},async(_,offset)=>{
+    const results=[];
+    for(let start=0;start<count;start+=2)results.push(...await Promise.allSettled(Array.from({length:Math.min(2,count-start)},async(_,slot)=>{
+     const offset=start+slot;
      const index=page+offset,key=String(index);
      if(job.partial.pages[key]){reportPages('Reusing saved page '+(index+1));return;}
      const started=Date.now(),state=pageProgress[offset];
      try{
      const ctx={...context,request:{...context.request,page:index+1,count:1},existingPages:v?.story.pages[index]?[{page:index+1,...v.story.pages[index]}]:undefined};
      const frames=(input.frames||[]).filter((f:any)=>f.label.startsWith('Page '+(index+1)+','));
-     const format=reviseArt?batchRevisionFormat+'\nFor THIS request revise only page '+(index+1)+'. Return pageEdits:[] if this page does not need changes.':stageFormats.batches+'\nFor THIS request return pages containing EXACTLY ONE page: page '+(index+1)+'. The parent still reviews a two-page pair; the other page is prepared separately.';
+     const format=reviseArt?batchRevisionFormat+'\nFor THIS request revise only page '+(index+1)+'. Return pageEdits:[] if this page does not need changes.':stageFormats.batches+'\nFor THIS request return pages containing EXACTLY ONE page: page '+(index+1)+'. The parent reviews the planned batch; other pages are prepared separately.';
      const unit=await runModel(format,ctx,frames,n=>{state.receivedChars=n;state.elapsedMs=Date.now()-started;live.lastModelAt=new Date().toISOString();if(Date.now()-lastSent>1500){lastSent=Date.now();reportPages();}});text(unit.summary,'Page summary',2000);
      let result;
      if(reviseArt){insist(Array.isArray(unit.pageEdits)&&unit.pageEdits.length<=1,'Return only the requested artwork edit.',502);result=structuredClone(v.story.pages[index]);if(unit.pageEdits.length){insist(unit.pageEdits[0].page===index+1,'Artwork edit names the wrong page.',502);result.art=unit.pageEdits[0].art;}}
@@ -75,7 +81,7 @@ export async function generateCheckpoint(env:any,input:any){
      job.partial.pages[key]=result;job.partial.summaries[key]=unit.summary;
      state.status='saved';state.elapsedMs=Date.now()-started;reportPages('Page '+(index+1)+' saved');await persist();
      }catch(e){state.status='failed';state.elapsedMs=Date.now()-started;reportPages('Page '+(index+1)+' paused; keeping completed work');throw e;}
-    }));
+    })));
     // Let the other page finish and save even when one request fails.
     const failed=results.find(r=>r.status==='rejected');if(failed?.status==='rejected')throw failed.reason;
     content={pages:Array.from({length:count},(_,i)=>job.partial.pages[String(page+i)]),summary:Array.from({length:count},(_,i)=>job.partial.summaries[String(page+i)]).join(' ').slice(0,3900)};
@@ -103,7 +109,7 @@ export async function generateCheckpoint(env:any,input:any){
      const visual=content.visual;text(visual?.material,'Material',3000);text(visual?.characters,'Characters',6000);insist(Array.isArray(visual.palette)&&visual.palette.length>0&&visual.palette.every((c:any)=>typeof c==='string'&&/^#[0-9a-f]{6}$/i.test(c)),'Palette must be a list of six-digit hex colours.',502);visual.palette=visual.palette.slice(0,8);
      const proto=validateStory(visual.prototypeStory);insist(proto.renderer==='paper-layers'&&proto.pages.length<=4&&proto.pages.every((p:any)=>p.passages.vi.length<=3),'Use up to four original prototype studies.',502);studio.visual={material:visual.material,characters:visual.characters,palette:visual.palette,prototypes:[],prototypeStory:proto,qa:{status:'pending'}};studio.decisions.batches={status:'outdated'};
     }else if(stage==='batches'){
-     insist(Array.isArray(content.pages)&&content.pages.length===Math.min(2,script.length-page),'Generate only the requested page batch.',502);
+     insist(Array.isArray(content.pages)&&content.pages.length===batchSize,'Generate only the requested page batch.',502);
      content.pages.forEach((p:any,i:number)=>{for(const lang of ['en','vi'])insist(JSON.stringify(p.passages?.[lang])===JSON.stringify(script[page+i][lang]),'The illustrations changed approved narration. The batch was not saved.',502);});
      const rebuild=d.brief.studio?.decisions?.batches?.status==='outdated';
      const pages=rebuild?[]:[...(v?.story.pages||[])].slice(0,script.length);pages.splice(page,content.pages.length,...content.pages);
