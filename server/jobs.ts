@@ -1,0 +1,84 @@
+import {insist,Problem} from './story';
+import {one,getDraft,getVersion,audioStatus,narrate} from './store';
+import {generateCheckpoint,inspectFrames} from './runtime';
+const now=()=>new Date().toISOString();
+export const backgroundReady=(env:any)=>env.STUDIO_BACKGROUND_JOBS==='true'&&!!env.STUDIO_WORKER_KEY;
+const decode=(row:any)=>row?{...row,request:JSON.parse(row.request),state:JSON.parse(row.state)}:null;
+export const activeJob=async(env:any,draftId:string)=>decode(await one(env,"SELECT * FROM studio_jobs WHERE draft_id=? AND status IN ('queued','running') ORDER BY created_at DESC LIMIT 1",draftId));
+export async function jobStatus(env:any,id:string){const j=decode(await one(env,'SELECT * FROM studio_jobs WHERE id=?',id));insist(j,'Job not found.',404);const d=await getDraft(env,j.draft_id);return {id:j.id,draftId:j.draft_id,status:j.status,state:j.state,error:j.error,stage:j.request.stage,page:j.request.page,startedAt:j.created_at,updatedAt:j.updated_at,progress:d.brief.runtime?.id===j.id+':'+j.state.round?d.brief.runtime.progress:null};}
+export async function latestJob(env:any,draftId:string){const j=await one(env,'SELECT id FROM studio_jobs WHERE draft_id=? ORDER BY created_at DESC LIMIT 1',draftId);return j?jobStatus(env,j.id):null;}
+export async function enqueueJob(env:any,input:any){
+ insist(backgroundReady(env),'The background worker is not enabled yet.',503);
+ const existing=await activeJob(env,input.draftId);if(existing)return jobStatus(env,existing.id);
+ const d=await getDraft(env,input.draftId);insist(d.brief_revision===input.briefRevision,'Refresh before preparing this checkpoint.',409);
+ insist(['story','scenes','style','batches','narration'].includes(input.stage),'Choose a creative checkpoint.');
+ insist(typeof input.requestId==='string'&&/^[a-zA-Z0-9-]{16,80}$/.test(input.requestId),'Invalid job request.');
+ if(input.stage==='narration'){const v=await getVersion(env,input.versionId);insist(v.draft_id===d.id,'Version belongs to another story.',409);}
+ const previous=await one(env,'SELECT id,draft_id FROM studio_jobs WHERE id=?',input.requestId);
+ if(previous){insist(previous.draft_id===d.id,'Job belongs to another story.',409);return jobStatus(env,previous.id);}
+ const state={phase:input.stage==='narration'||input.reuse&&input.stage==='batches'?'narration':input.reuse&&input.stage==='style'?'inspect':'generate',round:0,versionId:input.versionId||null,message:input.message||'',frames:input.frames||null};
+ const date=now();await env.DB.prepare("INSERT INTO studio_jobs (id,draft_id,request,state,status,created_at,updated_at) SELECT ?,?,?,?,'queued',?,? WHERE NOT EXISTS (SELECT 1 FROM studio_jobs WHERE draft_id=? AND status IN ('queued','running'))").bind(input.requestId,d.id,JSON.stringify(input),JSON.stringify(state),date,date,d.id).run();
+ const queued=await activeJob(env,d.id);insist(queued,'Could not queue this job. Retry.',409);return jobStatus(env,queued.id);
+}
+export async function workerAction(env:any,action:string,input:any){
+ if(action==='claim'){
+  const row=await one(env,"SELECT id FROM studio_jobs WHERE status='queued' OR (status='running' AND lease_until<?) ORDER BY created_at LIMIT 1",Date.now());if(!row)return null;
+  const token=crypto.randomUUID(),result=await env.DB.prepare("UPDATE studio_jobs SET status='running',lease_token=?,lease_until=?,updated_at=? WHERE id=? AND (status='queued' OR (status='running' AND lease_until<?))").bind(token,Date.now()+90000,now(),row.id,Date.now()).run();
+  return result.meta.changes===1?{id:row.id,token}:null;
+ }
+ const j=decode(await one(env,'SELECT * FROM studio_jobs WHERE id=?',input.id));insist(j&&j.status==='running'&&j.lease_token===input.token&&j.lease_until>Date.now(),'Worker lease expired.',409);
+ if(action==='heartbeat'){await env.DB.prepare("UPDATE studio_jobs SET lease_until=?,updated_at=? WHERE id=? AND lease_token=? AND status='running'").bind(Date.now()+90000,now(),j.id,input.token).run();return {ok:true};}
+ insist(action==='advance','Unknown worker action.',404);
+ const state=j.state,request=j.request,runId=j.id+':'+state.round;
+ const save=async(status='running',error:string|null=null)=>{
+  const result=await env.DB.prepare('UPDATE studio_jobs SET state=?,status=?,error=?,updated_at=? WHERE id=? AND lease_token=? AND lease_until>?').bind(JSON.stringify(state),status,error,now(),j.id,input.token,Date.now()).run();insist(result.meta.changes===1,'Worker lease expired.',409);return jobStatus(env,j.id);
+ };
+ try{
+  let d=await getDraft(env,j.draft_id);
+  if(state.phase==='generate'){
+   const prior=d.brief.runtime;
+   // A worker restart may follow a successful save whose HTTP response was lost.
+   if(!(prior?.id===runId&&['complete','needs_input'].includes(prior.status))){
+    if(prior?.status==='running'&&Date.now()-Date.parse(prior.updatedAt||prior.startedAt)<330000)return {waiting:true};
+    const response=await generateCheckpoint(env,{...request,draftId:j.draft_id,briefRevision:prior?.id===runId?d.brief_revision:state.round===0?request.briefRevision:d.brief_revision,message:state.message,frames:state.frames||undefined,resume:prior?.id===runId||request.resume===true,backgroundJobId:runId});
+    const reader=response.body!.getReader(),decoder=new TextDecoder();let buffer='',failure='';
+    const consume=(line:string)=>{if(!line.trim())return;const event=JSON.parse(line);if(event.type==='error')failure=event.message;};
+    while(true){const r=await reader.read();if(r.done)break;buffer+=decoder.decode(r.value,{stream:true});let end;while((end=buffer.indexOf('\n'))>=0){consume(buffer.slice(0,end));buffer=buffer.slice(end+1);}}if(buffer.trim())consume(buffer);
+    if(failure)throw new Problem(502,failure);d=await getDraft(env,j.draft_id);
+   }
+   if(d.brief.runtime?.status==='needs_input')return save('complete');
+   state.versionId=d.latest_version;
+   state.phase=request.stage==='batches'?'narration':request.stage==='style'?'inspect':'done';
+  }
+  if(state.phase==='inspect'){
+   const visual=d.brief.studio?.visual;
+   if(visual?.qa?.jobId!==runId&&!(request.reuse&&state.round===0&&visual?.qa?.status==='passed')){
+    if(!input.frames)return {needsFrames:true,story:visual.prototypeStory};
+    d=await inspectFrames(env,{draftId:d.id,briefRevision:d.brief_revision,stage:'style',frames:input.frames,backgroundJobId:runId});
+   }
+   const qa=d.brief.studio.visual.qa;
+   if(qa.status==='passed'||state.round>=2){state.phase='done';}
+   else{state.round++;state.phase='generate';state.message='Correct these issues from the rendered illustration review without changing approved narration: '+qa.issues.join('; ');state.frames=input.frames;}
+  }
+  if(state.phase==='narration'){
+   const v=await getVersion(env,state.versionId),audio=await audioStatus(env,v);
+   state.audio={ready:audio.ready,total:audio.total};
+   if(audio.ready<audio.total){const next=await narrate(env,{versionId:v.id,count:2});state.audio={ready:next.ready,total:next.total};}
+   if(state.audio.ready===state.audio.total)state.phase='done';
+  }
+  return save(state.phase==='done'?'complete':'running');
+ }catch(e){if(e instanceof Problem&&e.message==='Worker lease expired.')throw e;return save('failed',e instanceof Error?e.message:'Background preparation failed. Saved work is kept.');}
+}
+
+// Keep the server-to-worker request active during a long provider call. This
+// connection belongs to the service process, never to the parent's browser.
+export async function workerAdvanceResponse(env:any,input:any){
+ const lease=await one(env,'SELECT status,lease_token,lease_until FROM studio_jobs WHERE id=?',input.id);
+ insist(lease?.status==='running'&&lease.lease_token===input.token&&lease.lease_until>Date.now(),'Worker lease expired.',409);
+ const encoder=new TextEncoder();
+ return new Response(new ReadableStream({start(controller){
+  const send=(event:any)=>{try{controller.enqueue(encoder.encode(JSON.stringify(event)+'\n'));}catch{}};
+  send({type:'heartbeat'});const timer=setInterval(()=>send({type:'heartbeat'}),5000);
+  workerAction(env,'advance',input).then(result=>send({type:'done',result})).catch(error=>send({type:'error',message:error.message,status:error instanceof Problem?error.status:500})).finally(()=>{clearInterval(timer);try{controller.close();}catch{}});
+ }}),{headers:{'Content-Type':'application/x-ndjson','Cache-Control':'no-store'}});
+}

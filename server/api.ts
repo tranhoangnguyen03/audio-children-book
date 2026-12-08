@@ -1,3 +1,4 @@
+import {activeJob,backgroundReady,enqueueJob,jobStatus,latestJob,workerAction,workerAdvanceResponse} from './jobs';
 import {generateCheckpoint,inspectFrames} from './runtime';
 import {modelReady} from './model';
 import initialCatalog from '../public/catalog.json';
@@ -8,11 +9,17 @@ export const json=(value:any,status=200)=>Response.json(value,{status,headers:{'
 export async function handleAPI(request:Request,env:any){
  try {
   const url=new URL(request.url),path=url.pathname.replace(/^\/api\//,'').split('/');
+  if(path[0]==='worker'){
+   insist(request.method==='POST'&&request.headers.get('Content-Type')?.includes('application/json'),'JSON request required.',415);
+   insist(env.STUDIO_WORKER_KEY&&request.headers.get('Authorization')==='Bearer '+env.STUDIO_WORKER_KEY,'Worker authorization required.',403);
+   const input=await request.json();return path[1]==='advance'?await workerAdvanceResponse(env,input):json(await workerAction(env,path[1],input));
+  }
   if(request.method!=='GET'&&request.method!=='HEAD'){
    insist(request.headers.get('Content-Type')?.includes('application/json'),'JSON request required.',415);
    insist(request.headers.get('Origin')===url.origin,'Open this action from the parent workspace.',403);
   }
-  if(path[0]==='runtime-config')return json({ready:modelReady(env)});
+  if(path[0]==='runtime-config')return json({ready:modelReady(env),background:backgroundReady(env)});
+  if(path[0]==='jobs'&&path[1]&&request.method==='GET')return json(await jobStatus(env,path[1]));
   if(path[0]==='catalog'){
    const published=await rows(env,'SELECT d.id,d.title,v.id AS version_id,v.story FROM drafts d JOIN versions v ON v.id=d.published_version ORDER BY d.updated_at DESC');
    return json({...initialCatalog,stories:[...initialCatalog.stories,...published.map((d:any)=>{const s=JSON.parse(d.story);return {id:d.id,status:'published',version:d.version_id,title:s.title,description:s.description,pageCount:s.pages.length,languages:['en','vi'],package:`/api/stories/${d.id}`};})]});
@@ -34,8 +41,10 @@ export async function handleAPI(request:Request,env:any){
   }
   if(path[0]==='drafts'){
    if(!path[1]){if(request.method==='POST'){const input:any=await request.json();insist(input.kind!=='original','Custom stories are coming later. Choose an established story.');return json(await createDraft(env,input),201);}return json(await rows(env,'SELECT id,title,brief_revision,latest_version,published_version,created_at,updated_at FROM drafts ORDER BY updated_at DESC'));}
-   if(request.method==='GET')return json(await getDraft(env,path[1]));
+   if(request.method==='GET')return json(path[2]==='jobs'?await latestJob(env,path[1]):await getDraft(env,path[1]));
    const input:any=await request.json();input.draftId=path[1];
+   if(path[2]==='jobs')return json(await enqueueJob(env,input),202);
+   if(backgroundReady(env))insist(!await activeJob(env,input.draftId),'This story has a background job in progress. Wait for it to finish.',409);
    if(path[2]==='generate')return await generateCheckpoint(env,input);
    if(path[2]==='inspect')return json(await inspectFrames(env,input));
    if(path[2]==='narrate'){const v=await getVersion(env,input.versionId);insist(v.draft_id===input.draftId,'Version belongs to another story.');return json(await narrate(env,{versionId:v.id,count:2}));}

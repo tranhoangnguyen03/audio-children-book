@@ -18,3 +18,10 @@ export const feedback = sqliteTable('feedback', {
 export const narration = sqliteTable('narration', {
   hash: text('hash').primaryKey(), createdAt: text('created_at').notNull()
 });
+export const studioJobs = sqliteTable('studio_jobs', {
+  id: text('id').primaryKey(), draftId: text('draft_id').notNull().references(()=>drafts.id),
+  request: text('request').notNull(), state: text('state').notNull(),
+  status: text('status').notNull().default('queued'), leaseToken: text('lease_token'),
+  leaseUntil: integer('lease_until').notNull().default(0), error: text('error'),
+  createdAt: text('created_at').notNull(), updatedAt: text('updated_at').notNull()
+});

@@ -1,0 +1,1 @@
+{"name":"papercraft-background-worker","private":true,"type":"module","engines":{"node":">=22"},"scripts":{"start":"node worker.mjs"},"dependencies":{"@napi-rs/canvas":"0.1.80"}}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {readFileSync} from 'node:fs';
+import {readFileSync,readdirSync} from 'node:fs';
 import {build} from 'esbuild';
 import {story} from '../samples/lantern.mjs';
 await build({entryPoints:['server/mcp.ts','server/story.ts'],outdir:'/tmp/story-workflow-test',bundle:true,platform:'node',format:'esm',outExtension:{'.js':'.mjs'}});
@@ -8,7 +8,7 @@ const {handleMCP}=await import('/tmp/story-workflow-test/mcp.mjs');
 const {passages}=await import('/tmp/story-workflow-test/story.mjs');
 await build({entryPoints:['server/api.ts'],outfile:'/tmp/story-workflow-test/api.mjs',bundle:true,platform:'node',format:'esm'});
 const {handleAPI}=await import('/tmp/story-workflow-test/api.mjs');
-const db=new DatabaseSync(':memory:');db.exec(readFileSync('drizzle/0000_tiny_iron_fist.sql','utf8'));
+const db=new DatabaseSync(':memory:');for(const file of readdirSync('drizzle').filter(f=>f.endsWith('.sql')).sort())db.exec(readFileSync('drizzle/'+file,'utf8'));
 const prepare=sql=>{let params=[];return {bind(...p){params=p;return this;},async first(){return db.prepare(sql).get(...params)||null;},async all(){return {results:db.prepare(sql).all(...params)};},async run(){return {meta:db.prepare(sql).run(...params)};}};};
 const env={DB:{prepare,async batch(ops){db.exec('BEGIN');try{const result=[];for(const op of ops)result.push(await op.run());db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}}}};
 async function call(name,args={},fail=false){const r=await handleMCP(new Request('https://test/mcp',{method:'POST',body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})}),env);const b=(await r.json()).result;if(fail){assert.equal(b.isError,true);return b;}assert.ok(!b.isError,b.content?.[0]?.text);return JSON.parse(b.content[0].text);}
@@ -175,4 +175,64 @@ try{
  await api(`drafts/${audioDraft.id}/narrate`,'POST',{versionId:audioVersion.versionId});
  assert.equal([...audioCalls.values()].reduce((a,b)=>a+b,0),before,'A fully cached narration made a provider call');
  console.log('PASS: two concurrent page requests, ordered results, resume only failed work; two concurrent audio clips, saved successes and no duplicate/cached generation.');
+}finally{globalThis.fetch=realFetch;}
+
+// Queue submission returns before generation. A new worker can recover a saved result.
+env.STUDIO_BACKGROUND_JOBS='true';env.STUDIO_WORKER_KEY='worker-fixture';
+const backgroundDraft=await call('create_story_draft',{title:'Durable pair test',idea:'A pair that survives browser closure.'});
+let bg=await call('save_story_brief',{draftId:backgroundDraft.id,briefRevision:1,brief:{studio:{scriptPages:Object.fromEntries(fullPages.slice(0,2).map((p,i)=>[i,{title:p.title.vi,vi:p.passages.vi,en:p.passages.en}])),decisions:{story:{status:'accepted'},scenes:{status:'accepted'},style:{status:'accepted'},batches:{status:'outdated'}}}}});
+async function worker(action,body={},key='worker-fixture'){
+ const response=await handleAPI(new Request('https://test/api/worker/'+action,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},body:JSON.stringify(body)}),env);
+ if(response.headers.get('Content-Type')?.includes('application/x-ndjson')){const events=(await response.text()).trim().split('\n').map(JSON.parse),done=events.find(e=>e.type==='done'),error=events.find(e=>e.type==='error');return done?{status:200,data:done.result}:{status:error.status,data:{error:error.message}};}
+ return {status:response.status,data:await response.json()};
+}
+let backgroundModelCalls=0;
+globalThis.fetch=async(url,options)=>{
+ backgroundModelCalls++;const body=JSON.parse(options.body),raw=body.messages[1].content,context=JSON.parse(typeof raw==='string'?raw:raw[0].text);
+ return Response.json({choices:[{message:{content:JSON.stringify({pages:[fullPages[context.request.page-1]],summary:'Background fixture'})},finish_reason:'stop'}]});
+};
+try{
+ const queued=await api(`drafts/${bg.id}/jobs`,'POST',{requestId:'durable-fixture-request-001',stage:'batches',page:0,briefRevision:bg.brief_revision});
+ assert.equal(queued.status,202);assert.equal(queued.data.status,'queued');assert.equal(backgroundModelCalls,0,'Enqueue waited on a model');
+ assert.equal((await api(`drafts/${bg.id}/jobs`)).data.id,queued.data.id,'Reopening could not find the job');
+ const duplicate=await api(`drafts/${bg.id}/jobs`,'POST',{requestId:'durable-fixture-request-001',stage:'batches',page:0,briefRevision:bg.brief_revision});assert.equal(duplicate.data.id,queued.data.id);
+ assert.equal((await api(`drafts/${bg.id}/workshop`,'POST',{kind:'request',stage:'batches',page:0,briefRevision:bg.brief_revision,message:'Change this'})).status,409,'Editing raced queued work');
+ assert.equal((await worker('claim',{},'wrong-key')).status,403);
+ const lease=(await worker('claim')).data;assert.equal(lease.id,queued.data.id);assert.equal((await worker('claim')).data,null,'Two workers claimed one job');
+ // Simulate a worker dying after the generator saved but before the queue cursor advanced.
+ const response=await handleAPI(new Request('https://test/api/drafts/'+bg.id+'/generate',{method:'POST',headers:{Origin:'https://test','Content-Type':'application/json'},body:JSON.stringify({briefRevision:bg.brief_revision,stage:'batches',page:0})}),env);
+ assert.equal(response.status,409,'Legacy endpoint bypassed the active queue');
+ await build({entryPoints:['server/runtime.ts'],outfile:'/tmp/story-workflow-test/runtime.mjs',bundle:true,platform:'node',format:'esm'});
+ const {generateCheckpoint}=await import('/tmp/story-workflow-test/runtime.mjs');
+ const generated=await generateCheckpoint(env,{draftId:bg.id,briefRevision:bg.brief_revision,stage:'batches',page:0,backgroundJobId:lease.id+':0'});await generated.text();
+ assert.equal(backgroundModelCalls,2);
+ db.prepare('UPDATE studio_jobs SET lease_until=0 WHERE id=?').run(lease.id);
+ const replacement=(await worker('claim')).data;assert.notEqual(replacement.token,lease.token);
+ assert.equal((await worker('advance',lease)).status,409,'Expired worker could still write');
+ const finished=await worker('advance',replacement);assert.equal(finished.status,200,JSON.stringify(finished.data));assert.equal(finished.data.status,'complete',JSON.stringify(finished.data));
+ assert.equal(backgroundModelCalls,2,'Restart regenerated pages that were already saved');
+ assert.equal((await api(`jobs/${lease.id}`)).data.status,'complete','Reopened page missed completion');
+ console.log('PASS: enqueue returns immediately; reopening finds the same job; lease exclusivity, stale-worker rejection and restart reuse without model calls.');
+}finally{globalThis.fetch=realFetch;}
+
+// Run the actual standalone worker against the API after submission has returned.
+const {runWorker,renderPrototypeFrames}=await import('../runner/worker.mjs');
+const closedBrowserDraft=(await api(`drafts/${backgroundDraft.id}`)).data;
+const submitted=await api(`drafts/${closedBrowserDraft.id}/jobs`,'POST',{requestId:'durable-worker-loop-test-002',stage:'style',page:0,briefRevision:closedBrowserDraft.brief_revision});
+assert.equal(submitted.status,202);
+let prototypeCalls=0,inspectionCalls=0;
+globalThis.fetch=async(url,options)=>{
+ const {messages}=JSON.parse(options.body);
+ if(messages[0].content.startsWith('You are the illustration quality reviewer')){inspectionCalls++;return Response.json({choices:[{message:{content:JSON.stringify({passed:true,summary:'Fixture inspection',issues:[]})}}]});}
+ prototypeCalls++;return Response.json({choices:[{message:{content:JSON.stringify({summary:'Prototype fixture',visual:{material:'Layered paper',characters:'Consistent cast',palette:['#abcdef'],prototypeStory:{...story,pages:[story.pages[0]]}}})}}]});
+};
+try{
+ const controller=new AbortController();
+ await runWorker({origin:'https://test',siteToken:'fixture-site-token',workerKey:'worker-fixture',signal:controller.signal,renderFrames:renderPrototypeFrames,
+  fetchImpl:async(url,options)=>handleAPI(new Request(url,options),env),
+  onEvent:line=>{const event=JSON.parse(line);if(event.event==='complete')controller.abort();if(['failed','worker_error'].includes(event.event))throw Error(line);}
+ });
+ assert.equal(prototypeCalls,1,'The worker regenerated saved prototypes');assert.equal(inspectionCalls,1);
+ assert.equal((await api(`jobs/${submitted.data.id}`)).data.status,'complete');
+ console.log('PASS: standalone worker finishes generation and native-rendered prototype inspection without a browser connection.');
 }finally{globalThis.fetch=realFetch;}

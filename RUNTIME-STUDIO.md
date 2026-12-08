@@ -19,3 +19,7 @@ Upstream edits mark later checkpoint work out of date. Rebuilding from a changed
 For an existing playable batch, frame-guided revisions return artwork only for the pages that need changes. The server keeps narration, titles, reveal labels and untouched pages exactly as saved; the revised pair goes straight back to the parent for review.
 
 Performance: page generation uses at most two concurrent model requests within the current pair; it never starts later pairs before parent approval. Narration uses at most two concurrent requests per action and deduplicates identical passage hashes. Source sayings and shared visual prototypes remain in the context; a duplicate legacy script is omitted when an accepted script exists. Run history records each page’s elapsed time and received output size. Concurrency shortens serial waiting when the provider supports overlapping requests; provider queueing can still limit speed.
+
+## Background mode
+
+A persistent D1 job queue and a separately hosted Node worker are available behind `STUDIO_BACKGROUND_JOBS=true`. Until that flag and the worker secret are configured, the browser-driven flow above remains active. See `runner/README.md` for installation, exact recovery behavior and live acceptance checks. Do not describe a deployment as durable until the worker is running and the closed-browser test passes.
