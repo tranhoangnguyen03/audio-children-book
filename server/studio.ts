@@ -42,7 +42,6 @@ export async function studioAction(env:any,input:any){
   if(input.stage==='story')insist(v?.story.pages.length||Object.keys(studio.scriptPages).length||brief.scriptStoryboard?.pages?.length,'Create a storyboard before accepting it.');
   if(input.stage==='scenes')insist(Object.keys(studio.scenePages).length||brief.sceneDirection?.length,'Add scene direction before accepting it.');
   if(input.stage==='style')insist((studio.visual?.prototypeStory?.pages?.length&&studio.visual?.qa?.status==='passed')||studio.visual?.prototypes?.length||brief.checkpoints?.visualStyle?.status==='accepted','Add actual prototype references before accepting the visual style.');
-  if(input.stage==='batches'&&v&&studio.batchQA){const qa=studio.batchQA[v.id+':'+page]||(studio.batchQA[v.id]?.page===page?studio.batchQA[v.id]:null);insist(qa?.status==='passed','Complete the illustration check for these pages before accepting this batch.');}
   if(input.stage==='batches')insist(v&&Number.isInteger(page)&&page>=0&&page<v.story.pages.length,'Choose an existing page batch.');
   studio.decisions[key]={status:'accepted',versionId:v?.id||null,briefRevision:d.brief_revision,parentEvidence:'Accepted in the parent workspace',at:new Date().toISOString()};
  }else insist(false,'Unknown studio action.');

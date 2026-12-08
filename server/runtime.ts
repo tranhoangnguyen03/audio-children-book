@@ -41,8 +41,7 @@ export async function generateCheckpoint(env:any,input:any){
    const promptBrief=structuredClone(d.brief);delete promptBrief.runtime;delete promptBrief.runtimeRuns;
    if(promptBrief.studio){
     delete promptBrief.studio.scriptPages; // Supplied once in script below.
-    const currentQA=stage==='batches'&&v?promptBrief.studio.batchQA?.[v.id+':'+page]:null;
-    promptBrief.studio.batchQA=currentQA?{[v.id+':'+page]:currentQA}:{};
+    promptBrief.studio.batchQA={}; // Historical model critiques do not steer parent-reviewed page pairs.
     promptBrief.studio.decisions=Object.fromEntries(Object.entries(promptBrief.studio.decisions||{}).filter(([key])=>!key.startsWith('batch:')));
    }
    const context={title:d.title,brief:promptBrief,script,feedback:d.feedback,request:{stage,page:page+1,message},existingPages:stage==='batches'?v?.story.pages.slice(Math.max(0,page-1),page+2):undefined};
@@ -120,6 +119,7 @@ export async function generateCheckpoint(env:any,input:any){
  return new Response(stream,{headers:{'Content-Type':'application/x-ndjson','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 }
 export async function inspectFrames(env:any,input:any){
+ insist(input.stage!=='batches','Page pairs are reviewed by the parent. Reload Studio to approve these pages or suggest an edit.',409);
  const d=await getDraft(env,input.draftId);insist(d.brief_revision===input.briefRevision,'Refresh before inspecting this version.',409);
  insist(['style','batches'].includes(input.stage),'Choose prototypes or a playable batch.');
  const studio=structuredClone(d.brief.studio),v=input.stage==='batches'?await getVersion(env,input.versionId):null;

@@ -14,3 +14,7 @@ Each checkpoint has relevant steering prompts and saved page-scoped direction. O
 Proposed page, scene, style and acceptance data live in brief.studio and are exposed through get_story_draft. The runtime incorporates the accepted script, scene plan and visual prototypes into each playable batch. Saving or accepting a checkpoint never publishes. Exact quote edits cannot silently remove the accepted wording. Concurrent stale saves fail and ask for refresh.
 
 QA covers saved decisions, exact sayings, fresh runtime generation, rendered illustration frames, parent review and shelf isolation. Runtime does not claim that sampled frames prove continuous motion or narration quality.
+
+## Checkpoint 3: parent decision
+
+Each playable pair has exactly two review actions: Suggest an edit and Approve these pages. No model illustration review, review pass flag, narration readiness, or automatic repair loop gates batch approval. Historical batch QA reports do not override the parent. Approval records the chosen pair and moves to preparation of the next pair; it never redraws the approved pair. A parent-requested edit generates one revised proposal. Basic data validation still protects rendering and locked narration without paid review calls. Missing narration remains visible and must be finished before publishing the book. Prototype review at checkpoint 2 is unchanged.

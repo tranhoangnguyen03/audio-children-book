@@ -87,34 +87,37 @@ assert.deepEqual(changedStyle.data.brief.studio.visual.prototypeStory,story);
 assert.equal(changedStyle.data.brief.studio.visual.qa.status,'needs_changes');
 assert.equal((await api(`drafts/${ws.id}/workshop`,'POST',{kind:'accept',stage:'style',briefRevision:changedStyle.data.brief_revision})).status,400);
 console.log('PASS: editing visual direction preserves prototypes and requires a fresh illustration check.');
-// A visual check of the first pair cannot authorize the second pair.
+// Parent approval is authoritative even when a historical model review failed.
 const batchDraft=await call('create_story_draft',{title:'Batch scope QA',idea:'Public test fixture.'});
 const batchVersion=await call('save_story_version',{draftId:batchDraft.id,briefRevision:1,baseVersionId:null,story:{...story,pages:[...story.pages,...story.pages].slice(0,4)}});
-const checkedBatch=await call('save_story_brief',{draftId:batchDraft.id,briefRevision:1,brief:{studio:{batchQA:{[batchVersion.versionId+':0']:{page:0,count:2,status:'passed'}}}}});
-assert.equal((await api(`drafts/${batchDraft.id}/workshop`,'POST',{kind:'accept',stage:'batches',page:2,briefRevision:checkedBatch.brief_revision})).status,400);
+const checkedBatch=await call('save_story_brief',{draftId:batchDraft.id,briefRevision:1,brief:{studio:{batchQA:{[batchVersion.versionId+':0']:{page:0,count:2,status:'needs_changes'}}}}});
+assert.equal((await api(`drafts/${batchDraft.id}/workshop`,'POST',{kind:'accept',stage:'batches',page:9,briefRevision:checkedBatch.brief_revision})).status,400);
 assert.equal((await api(`drafts/${batchDraft.id}/workshop`,'POST',{kind:'accept',stage:'batches',page:0,briefRevision:checkedBatch.brief_revision})).status,200);
-console.log('PASS: illustration approval applies only to the inspected page batch.');
+assert.equal((await api(`drafts/${batchDraft.id}/inspect`,'POST',{stage:'batches'})).status,409,'Retired batch inspection endpoint called a model');
+console.log('PASS: parent can approve without model QA or narration; batch inspection rejects before provider access.');
 // Exercise the production flow with deterministic model output; no provider calls.
 const currentBatch=await call('get_story_draft',{draftId:batchDraft.id});
 const fullPages=[...story.pages,...story.pages].slice(0,4);
 let runtimeDraft=await call('save_story_brief',{draftId:batchDraft.id,briefRevision:currentBatch.brief_revision,brief:{studio:{scriptPages:Object.fromEntries(fullPages.map((p,i)=>[i,{title:p.title.vi,vi:p.passages.vi,en:p.passages.en}])),decisions:{story:{status:'accepted'},scenes:{status:'accepted'},style:{status:'accepted'},batches:{status:'outdated'}}}}});
-const realFetch=globalThis.fetch;let modelPages,modelEdits;
+const realFetch=globalThis.fetch;let modelPages,modelEdits,modelCallCount=0;
 Object.assign(env,{STUDIO_API_BASE:'https://fixture.invalid/v1',STUDIO_API_KEY:'fixture-only',STUDIO_MODEL:'fixture'});
-globalThis.fetch=async(_url,options)=>{const request=JSON.parse(options.body),raw=request.messages[1].content,ctx=JSON.parse(Array.isArray(raw)?raw[0].text:raw),index=ctx.request.page-1;return new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(modelEdits?{pageEdits:modelEdits.filter(e=>e.page===index+1),summary:'Focused art revision'}:{pages:[fullPages[index]],summary:'Fixture page'})},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});};
+globalThis.fetch=async(_url,options)=>{modelCallCount++;const request=JSON.parse(options.body),raw=request.messages[1].content,ctx=JSON.parse(Array.isArray(raw)?raw[0].text:raw),index=ctx.request.page-1;return new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(modelEdits?{pageEdits:modelEdits.filter(e=>e.page===index+1),summary:'Focused art revision'}:{pages:[fullPages[index]],summary:'Fixture page'})},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});};
 async function generatedPair(page,expectStatus=200){modelPages=fullPages.slice(page,page+2);const r=await handleAPI(new Request('https://test/api/drafts/'+runtimeDraft.id+'/generate',{method:'POST',headers:{Origin:'https://test','Content-Type':'application/json'},body:JSON.stringify({briefRevision:runtimeDraft.brief_revision,stage:'batches',page})}),env);assert.equal(r.status,expectStatus);if(expectStatus!==200)return;const events=(await r.text()).trim().split('\n').map(JSON.parse);assert.ok(!events.some(e=>e.type==='error'),JSON.stringify(events));runtimeDraft=events.find(e=>e.type==='done').draft;return (await api('versions/'+runtimeDraft.latest_version)).data;}
 try{
  const first=await generatedPair(0);
  assert.equal(first.story.pages.length,2,'A rebuild retained obsolete later pages');
  await generatedPair(2,409);
  runtimeDraft=await call('save_story_brief',{draftId:runtimeDraft.id,briefRevision:runtimeDraft.brief_revision,brief:{studio:{...runtimeDraft.brief.studio,batchQA:{...runtimeDraft.brief.studio.batchQA,[first.id+':0']:{status:'passed',page:0,count:2}}}}});
+ const callsBeforeApproval=modelCallCount;
  runtimeDraft=(await api(`drafts/${runtimeDraft.id}/workshop`,'POST',{kind:'accept',stage:'batches',page:0,briefRevision:runtimeDraft.brief_revision})).data;
+ assert.equal(modelCallCount,callsBeforeApproval,'Parent approval triggered a model call');
  const second=await generatedPair(2);
  assert.equal(second.story.pages.length,4);
  assert.deepEqual(second.story.pages.slice(0,2),first.story.pages,'Appending changed the accepted pages');
  assert.equal(runtimeDraft.brief.studio.batchQA[second.id+':0'].status,'passed');
  assert.equal(runtimeDraft.brief.studio.batchQA[second.id+':2'].status,'pending');
- assert.equal((await api(`drafts/${runtimeDraft.id}/workshop`,'POST',{kind:'accept',stage:'batches',page:2,briefRevision:runtimeDraft.brief_revision})).status,400);
- // An art-only revision cannot change narration or untouched pages, and needs fresh QA.
+ const parentApproved=await api(`drafts/${runtimeDraft.id}/workshop`,'POST',{kind:'accept',stage:'batches',page:2,briefRevision:runtimeDraft.brief_revision});assert.equal(parentApproved.status,200);runtimeDraft=parentApproved.data;
+ // An art-only revision cannot change narration or untouched pages, and returns to parent review.
  const newArt=structuredClone(second.story.pages[2].art);newArt.background='#e8dcbc';
  modelEdits=[{page:3,art:newArt}];
  const rr=await handleAPI(new Request('https://test/api/drafts/'+runtimeDraft.id+'/generate',{method:'POST',headers:{Origin:'https://test','Content-Type':'application/json'},body:JSON.stringify({briefRevision:runtimeDraft.brief_revision,stage:'batches',page:2,frames:[{label:'Page 3 settled',image:'data:image/jpeg;base64,AA=='}]})}),env);
