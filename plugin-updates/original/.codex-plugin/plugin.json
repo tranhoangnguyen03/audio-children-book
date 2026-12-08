@@ -1,0 +1,22 @@
+{
+  "interface": {
+    "composerIcon": "./assets/icon.png",
+    "defaultPrompt": "Help me turn an idea into a paper pop-up.",
+    "developerName": "Nguyen Tran",
+    "displayName": "Papercraft Studio",
+    "logo": "./assets/icon.png",
+    "longDescription": "Shape an idea, build a paper world, inspect it and revise it together.",
+    "shortDescription": "Build a paper world",
+    "category": "Other",
+    "capabilities": []
+  },
+  "name": "papercraft-studio",
+  "version": "0.5.1",
+  "description": "Shape an idea, build a paper world, inspect it and revise it together.",
+  "author": {
+    "name": "Nguyen Tran",
+    "email": "tranhoangnguyen03@gmail.com"
+  },
+  "keywords": [],
+  "skills": "./skills"
+}

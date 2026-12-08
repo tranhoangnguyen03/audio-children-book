@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "author": {
+    "email": "tranhoangnguyen03@gmail.com",
+    "name": "Nguyen Tran"
+  },
+  "description": "Shape an idea, build a paper world, inspect it and revise it together.",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "composerIcon": "./assets/icon.png",
+        "defaultPrompt": "Help me turn an idea into a paper pop-up.",
+        "developerName": "Nguyen Tran",
+        "displayName": "Papercraft Studio",
+        "logo": "./assets/icon.png",
+        "longDescription": "Shape an idea, build a paper world, inspect it and revise it together.",
+        "shortDescription": "Build a paper world"
+      }
+    }
+  },
+  "name": "papercraft-studio",
+  "version": "0.5.1"
+}

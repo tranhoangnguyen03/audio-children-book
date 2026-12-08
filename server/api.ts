@@ -1,0 +1,59 @@
+import {generateCheckpoint,inspectFrames} from './runtime';
+import {modelReady} from './model';
+import initialCatalog from '../public/catalog.json';
+import {Problem,insist} from './story';
+import {studioAction} from './studio';
+import {rows,one,getDraft,getVersion,createDraft,saveBrief,addFeedback,approve,storyPackage,audioStatus,narrate} from './store';
+export const json=(value:any,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
+export async function handleAPI(request:Request,env:any){
+ try {
+  const url=new URL(request.url),path=url.pathname.replace(/^\/api\//,'').split('/');
+  if(request.method!=='GET'&&request.method!=='HEAD'){
+   insist(request.headers.get('Content-Type')?.includes('application/json'),'JSON request required.',415);
+   insist(request.headers.get('Origin')===url.origin,'Open this action from the parent workspace.',403);
+  }
+  if(path[0]==='runtime-config')return json({ready:modelReady(env)});
+  if(path[0]==='catalog'){
+   const published=await rows(env,'SELECT d.id,d.title,v.id AS version_id,v.story FROM drafts d JOIN versions v ON v.id=d.published_version ORDER BY d.updated_at DESC');
+   return json({...initialCatalog,stories:[...initialCatalog.stories,...published.map((d:any)=>{const s=JSON.parse(d.story);return {id:d.id,status:'published',version:d.version_id,title:s.title,description:s.description,pageCount:s.pages.length,languages:['en','vi'],package:`/api/stories/${d.id}`};})]});
+  }
+  if(path[0]==='stories'&&path[1]){const d=await one(env,'SELECT published_version FROM drafts WHERE id=?',path[1]);insist(d?.published_version,'Approved story not found.',404);return json(await storyPackage(env,await getVersion(env,d.published_version)));}
+  if(path[0]==='versions'&&path[1]){const v=await getVersion(env,path[1]);if(path[2]==='readiness'){const a=await audioStatus(env,v);return json({ready:a.ready,total:a.total,pageCount:v.story.pages.length});}return json(path[2]==='story'?await storyPackage(env,v):{...v,audio:await audioStatus(env,v)});}
+  if(path[0]==='audio'&&path[1]){
+   insist(/^[0-9a-f]{64}\.mp3$/.test(path[1]),'Recording not found.',404);
+   const object=await env.BUCKET.get('audio/'+path[1],{range:request.headers});
+   insist(object,'This recording is not ready yet.',404);
+   const headers=new Headers({'Content-Type':'audio/mpeg','Cache-Control':'private, max-age=31536000, immutable','Accept-Ranges':'bytes','ETag':object.httpEtag});
+   const range=object.range;
+   const partial=request.headers.has('Range')&&range;
+   const length=partial?(range.length??range.suffix??object.size-(range.offset??0)):object.size;
+   const offset=partial?(range.offset??object.size-length):0;
+   headers.set('Content-Length',String(length));
+   if(partial)headers.set('Content-Range',`bytes ${offset}-${offset+length-1}/${object.size}`);
+   return new Response(request.method==='HEAD'?null:object.body,{status:partial?206:200,headers});
+  }
+  if(path[0]==='drafts'){
+   if(!path[1]){if(request.method==='POST'){const input:any=await request.json();insist(input.kind!=='original','Custom stories are coming later. Choose an established story.');return json(await createDraft(env,input),201);}return json(await rows(env,'SELECT id,title,brief_revision,latest_version,published_version,created_at,updated_at FROM drafts ORDER BY updated_at DESC'));}
+   if(request.method==='GET')return json(await getDraft(env,path[1]));
+   const input:any=await request.json();input.draftId=path[1];
+   if(path[2]==='generate')return await generateCheckpoint(env,input);
+   if(path[2]==='inspect')return json(await inspectFrames(env,input));
+   if(path[2]==='narrate'){const v=await getVersion(env,input.versionId);insist(v.draft_id===input.draftId,'Version belongs to another story.');return json(await narrate(env,{versionId:v.id,count:2}));}
+   if(path[2]==='workshop')return json(await studioAction(env,input));
+   if(path[2]==='brief')return json(await saveBrief(env,input));
+   if(path[2]==='feedback')return json(await addFeedback(env,input));
+   if(path[2]==='review'){
+    insist(request.method==='POST'&&request.headers.get('X-Parent-Review')==='complete-review','Complete the review in the parent workspace.',403);
+    const v=await getVersion(env,input.versionId);insist(v.draft_id===input.draftId,'Version belongs to another story.',409);
+    const labels={plot:'Story and source sayings',translation:'English and Vietnamese text',visuals:'Illustrations and character actions',interaction:'Reveals, page turns and reader controls',narration:'Listened to English and Vietnamese narration, including changed passages'};
+    for(const key of Object.keys(labels))insist(input.checks?.[key]===true,'Confirm each review check before saving.',400);
+    const audio=await audioStatus(env,v);insist(audio.missing.length===0,'Finish narration before completing this review.',409);
+    const review={reviewer:'parent',summary:'Parent completed the review checklist for this exact version in the workspace. Publication is a separate action.',checks:Object.fromEntries(Object.entries(labels).map(([k,label])=>[k,'Parent confirmed: '+label]))};
+    await env.DB.prepare("UPDATE versions SET status='ready',review=? WHERE id=? AND draft_id=?").bind(JSON.stringify(review),v.id,input.draftId).run();
+    return json({versionId:v.id,status:'ready'});
+   }
+   if(path[2]==='approve'){insist(request.headers.get('X-Parent-Review')==='approve-version','Review this version in the parent workspace.',403);return json(await approve(env,input));}
+  }
+  return json({error:'Not found'},404);
+ }catch(error){return json({error:error instanceof Problem?error.message:'The request failed. Please try again.'},error instanceof Problem?error.status:500);}
+}

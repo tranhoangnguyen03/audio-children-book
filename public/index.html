@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#ece0c7">
+<title>Our story shelf</title>
+<link rel="stylesheet" href="./styles.css">
+<script type="module" src="./library.js"></script>
+</head>
+<body class="shelf-page">
+<div class="shelf-shell">
+<header class="shelf-header">
+<a class="brand" href="./" id="shelf-name">Our story shelf</a>
+<div class="language-switch" role="group" aria-label="Story language">
+<button id="english" lang="en" aria-pressed="true">English</button>
+<button id="vietnamese" lang="vi" aria-pressed="false">Tiếng Việt</button>
+</div>
+</header>
+<nav class="parent-nav"><a href="/studio.html">Parent workspace</a></nav><main class="shelf-main">
+<div class="shelf-heading"><h1 id="choose">Pick a story</h1><span id="story-count" class="muted"></span></div>
+<nav class="shelf-filters" aria-label="Filter stories">
+<button id="all" aria-pressed="true">All stories</button>
+<button id="favorites" aria-pressed="false">Favourites</button>
+</nav>
+<p id="shelf-status" role="status">Loading stories…</p>
+<div id="books" class="book-grid"></div>
+</main>
+<footer class="shelf-footer" id="storage-note"></footer>
+</div>
+</body>
+</html>

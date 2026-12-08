@@ -1,0 +1,204 @@
+{
+  "id": "little-red",
+  "version": 2,
+  "title": {
+    "en": "Little Red Riding Hood",
+    "vi": "Cô bé quàng khăn đỏ"
+  },
+  "scene": "./scene.js",
+  "audio": "./audio/",
+  "narration": {
+    "provider": "ElevenLabs",
+    "model": "eleven_v4",
+    "voice": "Sarah",
+    "voiceId": "EXAVITQu4vr4xnSDxMaL",
+    "gender": "female"
+  },
+  "pages": [
+    {
+      "title": {
+        "en": "A basket for Grandma",
+        "vi": "Mang quà đến thăm bà"
+      },
+      "passages": {
+        "en": [
+          "Mother packed cake and wine for Grandma, who was ill. “Stay on the path,” she told Little Red Riding Hood. Red promised, and set off through the woods."
+        ],
+        "vi": [
+          "Mẹ chuẩn bị bánh và rượu nho để Khăn Đỏ mang đến cho bà đang ốm. “Con nhớ đi theo đường mòn nhé,” mẹ dặn. Cô bé hứa vâng lời rồi lên đường qua khu rừng."
+        ]
+      },
+      "actions": {
+        "en": [],
+        "vi": []
+      },
+      "hotspot": null
+    },
+    {
+      "title": {
+        "en": "A wolf on the path",
+        "vi": "Gặp sói trên đường"
+      },
+      "passages": {
+        "en": [
+          "Something stirred beside the path. Lift the tall pine to see who was waiting.",
+          "“Where are you going?” asked the wolf. Red told him where Grandma lived. “Look at those lovely flowers,” he said. He had a wicked plan."
+        ],
+        "vi": [
+          "Có tiếng động bên đường mòn. Hãy vén cây thông cao sang một bên để xem ai đang đợi ở đó.",
+          "“Cháu đi đâu đấy?” sói hỏi. Khăn Đỏ kể cho sói nghe nhà bà ở đâu. “Cháu nhìn những bông hoa xinh đẹp kia kìa!” sói nói. Hắn đang âm mưu một chuyện xấu."
+        ]
+      },
+      "actions": {
+        "en": [
+          "Lift the pine"
+        ],
+        "vi": [
+          "Vén cây thông"
+        ]
+      },
+      "hotspot": [
+        58,
+        22,
+        35,
+        60
+      ]
+    },
+    {
+      "title": {
+        "en": "The longer way",
+        "vi": "Mải hái hoa trong rừng"
+      },
+      "passages": {
+        "en": [
+          "Red stepped off the path to pick flowers for Grandma. While she wandered farther into the woods, the wolf took the shortest way to the cottage."
+        ],
+        "vi": [
+          "Khăn Đỏ rời đường mòn để hái hoa tặng bà. Cô bé mải mê đi sâu vào rừng, còn sói chạy theo lối ngắn nhất đến nhà bà."
+        ]
+      },
+      "actions": {
+        "en": [],
+        "vi": []
+      },
+      "hotspot": null
+    },
+    {
+      "title": {
+        "en": "A knock at the door",
+        "vi": "Tiếng gõ cửa"
+      },
+      "passages": {
+        "en": [
+          "The wolf knocked. “It is Little Red Riding Hood,” he called in a sweet voice. Grandma told him to lift the latch. Open the cottage door.",
+          "The wolf rushed in and swallowed Grandma whole. He put on her nightcap, climbed into her bed, and waited for Red."
+        ],
+        "vi": [
+          "Sói gõ cửa rồi giả giọng ngọt ngào: “Cháu là Khăn Đỏ đây ạ!” Bà bảo hắn nhấc chốt cửa lên. Hãy mở cửa ngôi nhà.",
+          "Sói xông vào, nuốt chửng bà. Hắn đội chiếc mũ ngủ của bà, leo lên giường rồi nằm chờ Khăn Đỏ."
+        ]
+      },
+      "actions": {
+        "en": [
+          "Open the door"
+        ],
+        "vi": [
+          "Mở cửa"
+        ]
+      },
+      "hotspot": [
+        40,
+        32,
+        20,
+        35
+      ]
+    },
+    {
+      "title": {
+        "en": "What big eyes!",
+        "vi": "Sao mắt bà to thế!"
+      },
+      "passages": {
+        "en": [
+          "Red found the door open. “Grandmother, what big ears you have!” “All the better to hear you with,” said the wolf.",
+          "“Grandmother, what big eyes you have!” “All the better to see you with,” he replied.",
+          "“Grandmother, what big hands you have!” “All the better to hold you with,” he said.",
+          "“Grandmother, what a terribly big mouth you have!” “All the better to eat you with!” The wolf leapt from the bed and swallowed Red whole."
+        ],
+        "vi": [
+          "Khăn Đỏ thấy cửa nhà bà mở sẵn. “Bà ơi, sao tai bà to thế?” “Tai bà to để nghe cháu rõ hơn,” sói đáp.",
+          "“Bà ơi, sao mắt bà to thế?” “Mắt bà to để nhìn cháu rõ hơn,” hắn trả lời.",
+          "“Bà ơi, sao tay bà to thế?” “Tay bà to để ôm cháu chặt hơn,” hắn nói.",
+          "“Bà ơi, sao miệng bà to đáng sợ thế?” “Miệng bà to để ăn thịt cháu!” Sói nhảy khỏi giường và nuốt chửng Khăn Đỏ."
+        ]
+      },
+      "actions": {
+        "en": [
+          "Look at his eyes",
+          "Look at his hands",
+          "Look at his mouth"
+        ],
+        "vi": [
+          "Nhìn mắt sói",
+          "Nhìn tay sói",
+          "Nhìn miệng sói"
+        ]
+      },
+      "hotspot": [
+        48,
+        19,
+        43,
+        64
+      ]
+    },
+    {
+      "title": {
+        "en": "The huntsman hears",
+        "vi": "Bác thợ săn nghe thấy"
+      },
+      "passages": {
+        "en": [
+          "The wolf fell asleep and snored. A passing huntsman heard him and went inside. He saw the wolf and thought Grandma might still be alive. Lift the paper curtain.",
+          "The huntsman carefully cut open the sleeping wolf’s belly. Red and Grandma climbed out alive. Red fetched stones to fill his belly. When the wolf woke and tried to run, he fell down and died."
+        ],
+        "vi": [
+          "Ăn xong, sói ngủ say và ngáy rất to. Bác thợ săn đi ngang nghe thấy liền bước vào. Nhìn thấy sói, bác nghĩ có lẽ bà vẫn còn sống. Hãy vén tấm rèm giấy.",
+          "Bác thợ săn cẩn thận rạch bụng con sói đang ngủ. Khăn Đỏ và bà chui ra, cả hai vẫn còn sống! Cô bé nhặt đá nhét vào bụng sói. Khi tỉnh dậy và định chạy trốn, hắn ngã xuống rồi chết."
+        ]
+      },
+      "actions": {
+        "en": [
+          "Lift the curtain"
+        ],
+        "vi": [
+          "Vén rèm"
+        ]
+      },
+      "hotspot": [
+        78,
+        10,
+        22,
+        85
+      ]
+    },
+    {
+      "title": {
+        "en": "Home, safe at last",
+        "vi": "Bình an trở về"
+      },
+      "passages": {
+        "en": [
+          "Grandma ate the cake and drank the wine, and soon felt stronger. Red returned to her mother, resolved to keep her promise and stay on the path."
+        ],
+        "vi": [
+          "Bà ăn bánh, uống rượu nho và thấy khỏe hơn. Khăn Đỏ trở về bên mẹ. Từ đó, cô bé quyết giữ lời hứa, luôn đi theo đường mòn như mẹ đã dặn."
+        ]
+      },
+      "actions": {
+        "en": [],
+        "vi": []
+      },
+      "hotspot": null
+    }
+  ]
+}

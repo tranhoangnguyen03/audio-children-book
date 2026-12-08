@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {build} from 'esbuild';
+import {story} from '../samples/lantern.mjs';
+await build({entryPoints:['server/mcp.ts','server/story.ts'],outdir:'/tmp/story-workflow-test',bundle:true,platform:'node',format:'esm',outExtension:{'.js':'.mjs'}});
+const {handleMCP}=await import('/tmp/story-workflow-test/mcp.mjs');
+const {passages}=await import('/tmp/story-workflow-test/story.mjs');
+await build({entryPoints:['server/api.ts'],outfile:'/tmp/story-workflow-test/api.mjs',bundle:true,platform:'node',format:'esm'});
+const {handleAPI}=await import('/tmp/story-workflow-test/api.mjs');
+const db=new DatabaseSync(':memory:');db.exec(readFileSync('drizzle/0000_tiny_iron_fist.sql','utf8'));
+const prepare=sql=>{let params=[];return {bind(...p){params=p;return this;},async first(){return db.prepare(sql).get(...params)||null;},async all(){return {results:db.prepare(sql).all(...params)};},async run(){return {meta:db.prepare(sql).run(...params)};}};};
+const env={DB:{prepare,async batch(ops){db.exec('BEGIN');try{const result=[];for(const op of ops)result.push(await op.run());db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}}}};
+async function call(name,args={},fail=false){const r=await handleMCP(new Request('https://test/mcp',{method:'POST',body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})}),env);const b=(await r.json()).result;if(fail){assert.equal(b.isError,true);return b;}assert.ok(!b.isError,b.content?.[0]?.text);return JSON.parse(b.content[0].text);}
+async function api(path,method='GET',body){const r=await handleAPI(new Request('https://test/api/'+path,{method,headers:{'Content-Type':'application/json','Origin':'https://test','X-Parent-Review':path.endsWith('/review')?'complete-review':'approve-version'},body:body?JSON.stringify(body):undefined}),env);return {status:r.status,data:await r.json()};}
+const d=await call('create_story_draft',{title:'Test story',idea:'A fox finds a firefly.'});
+const args={draftId:d.id,briefRevision:1,baseVersionId:null,story,notes:'First version'};
+const v1=await call('save_story_version',args);
+assert.equal((await api('catalog')).data.stories.length,1,'Draft leaked to shelf');
+assert.equal((await api(`drafts/${d.id}/approve`,'POST',{versionId:v1.versionId})).status,409,'Unreviewed version approved');
+assert.equal((await api(`drafts/${d.id}/review`,'POST',{versionId:v1.versionId,checks:{plot:true,translation:true,visuals:true,interaction:true,narration:true}})).status,409,'Missing audio passed parent review');
+await call('record_story_review',{versionId:v1.versionId,summary:'test',checks:{}},true);
+await call('save_story_version',args,true); // stale base
+// Narration storage is a prerequisite; provider behaviour is checked separately against real recordings.
+for(const p of await passages(story))db.prepare('INSERT OR IGNORE INTO narration VALUES (?,?)').run(p.hash,new Date().toISOString());
+const review={summary:'Workflow test evidence',checks:{plot:'checked',translation:'checked',visuals:'checked',interaction:'checked',narration:'checked'}};
+await call('record_story_review',{versionId:v1.versionId,...review});
+assert.equal((await api(`drafts/${d.id}/approve`,'POST',{versionId:v1.versionId})).status,200);
+assert.equal((await api('catalog')).data.stories.length,2);
+const v2=await call('save_story_version',{...args,baseVersionId:v1.versionId,notes:'Second version'});
+assert.equal((await api('stories/'+d.id)).data.version,v1.versionId,'Unapproved revision replaced publication');
+await call('record_story_review',{versionId:v2.versionId,...review});
+await call('save_story_feedback',{draftId:d.id,versionId:v2.versionId,text:'Please make the ending warmer.'});
+assert.equal((await api(`drafts/${d.id}/approve`,'POST',{versionId:v2.versionId})).status,409,'Feedback did not invalidate approval');
+assert.equal((await call('get_story_draft',{draftId:d.id})).feedback.length,1);
+const v3=await call('save_story_version',{...args,baseVersionId:v2.versionId,notes:'Addressed feedback'});
+await call('record_story_review',{versionId:v3.versionId,...review});
+await call('save_story_brief',{draftId:d.id,briefRevision:1,brief:{direction:'New direction'}});
+assert.equal((await api(`drafts/${d.id}/approve`,'POST',{versionId:v3.versionId})).status,200,'Reviewed older brief should be publishable');
+assert.equal((await api(`drafts/${d.id}/approve`,'POST',{versionId:v1.versionId})).status,200,'Older reviewed version should be publishable');
+assert.equal((await call('get_story_draft',{draftId:d.id})).latest_version,v3.versionId,'Publishing changed latest draft');
+assert.equal((await api('stories/'+d.id)).data.version,v1.versionId);
+const d2=await call('create_story_draft',{title:'Parent review',idea:'Test parent review separately from publishing.'});
+const vp=await call('save_story_version',{...args,draftId:d2.id});
+const parentChecks={plot:true,translation:true,visuals:true,interaction:true,narration:true};
+assert.equal((await api(`drafts/${d2.id}/review`,'POST',{versionId:vp.versionId,checks:{...parentChecks,narration:false}})).status,400);
+assert.equal((await api(`drafts/${d.id}/review`,'POST',{versionId:vp.versionId,checks:parentChecks})).status,409);
+assert.equal((await api(`drafts/${d2.id}/review`,'POST',{versionId:vp.versionId,checks:parentChecks})).status,200);
+const reviewed=await call('get_story_draft',{draftId:d2.id});
+assert.equal(reviewed.versions[0].review.reviewer,'parent');
+assert.equal((await api(`drafts/${d.id}/approve`,'POST',{versionId:vp.versionId})).status,409,'Cross-story publication allowed');
+assert.equal(reviewed.published_version,null,'Review published without explicit approval');
+assert.equal((await api(`drafts/${d2.id}/approve`,'POST',{versionId:vp.versionId})).status,200);
+const ws=await call('create_story_draft',{title:'Interactive studio test',idea:'A kite is repaired.'});
+const workshop=(kind,stage,content,rev=1)=>api(`drafts/${ws.id}/workshop`,'POST',{kind,stage,briefRevision:rev,page:0,content});
+assert.equal((await workshop('accept','story',{})).status,400,'Empty storyboard accepted');
+const pageEdit={title:'The kite',vi:['Bé sửa diều.'],en:['The child repairs the kite.']};
+const savedPage=await workshop('script','story',pageEdit);
+assert.equal(savedPage.status,200);
+assert.equal(savedPage.data.brief.studio.scriptPages[0].vi[0],'Bé sửa diều.');
+assert.equal((await workshop('script','story',pageEdit)).status,409,'Stale page overwrite accepted');
+const accepted=await workshop('accept','story',{},savedPage.data.brief_revision);
+assert.equal(accepted.data.brief.studio.decisions.story.status,'accepted');
+assert.equal(accepted.data.latest_version,null,'Storyboard editing created a playable version');
+assert.equal(accepted.data.published_version,null,'Checkpoint acceptance published a story');
+assert.equal((await workshop('accept','style',{},accepted.data.brief_revision)).status,409,'Outdated style accepted after a script change');
+assert.equal(savedPage.data.brief.studio.decisions.scenes.status,'outdated');
+assert.equal(savedPage.data.brief.studio.decisions.batches.status,'outdated');
+const scoped=await api(`drafts/${ws.id}/workshop`,'POST',{kind:'request',stage:'scenes',page:0,briefRevision:accepted.data.brief_revision,message:'Show hands tying the string.'});
+assert.ok(scoped.data.feedback[0].text.startsWith('[scenes · page 1]'));
+const locked=await call('save_story_brief',{draftId:ws.id,briefRevision:accepted.data.brief_revision,brief:{signaturePhrases:{phrases:[{page:1,text:'Cót ca cót két,'}]}}});
+assert.equal((await workshop('script','story',pageEdit,locked.brief_revision)).status,400,'Locked quote silently removed');
+console.log('PASS: interactive edits, checkpoint acceptance, quote preservation, scoped steering, version selection and shelf isolation.');
+// Established-story entry saves a brief, never title-specific generated content.
+const established=await api('drafts','POST',{kind:'traditional',title:'An unfamiliar established tale'});
+assert.equal(established.status,201);
+assert.equal(established.data.brief.creationMode,'established');
+assert.equal(established.data.brief.studio,undefined,'Creation inserted a prewritten story');
+assert.equal((await api('drafts','POST',{kind:'original',title:'Custom',idea:'A new idea'})).status,400);
+assert.equal((await api(`drafts/${established.data.id}/generate`,'POST',{stage:'story',briefRevision:1})).status,503,'Missing model credentials were not reported');
+console.log('PASS: generic story entry, disabled custom route and explicit runtime configuration failure.');
+// Editing a prototype brief preserves the artwork but requires it to be revised and checked again.
+const prototyped=await call('save_story_brief',{draftId:ws.id,briefRevision:locked.brief_revision,brief:{studio:{visual:{material:'Paper',characters:'A fox',palette:['#ffcc99'],prototypes:[],prototypeStory:story,qa:{status:'passed'}}}}});
+const changedStyle=await api(`drafts/${ws.id}/workshop`,'POST',{kind:'style',stage:'style',briefRevision:prototyped.brief_revision,content:{material:'Matte paper',characters:'A fox with warmer colours',palette:['#cc9955'],prototypes:[]}});
+assert.equal(changedStyle.status,200);
+assert.deepEqual(changedStyle.data.brief.studio.visual.prototypeStory,story);
+assert.equal(changedStyle.data.brief.studio.visual.qa.status,'needs_changes');
+assert.equal((await api(`drafts/${ws.id}/workshop`,'POST',{kind:'accept',stage:'style',briefRevision:changedStyle.data.brief_revision})).status,400);
+console.log('PASS: editing visual direction preserves prototypes and requires a fresh illustration check.');
+// A visual check of the first pair cannot authorize the second pair.
+const batchDraft=await call('create_story_draft',{title:'Batch scope QA',idea:'Public test fixture.'});
+const batchVersion=await call('save_story_version',{draftId:batchDraft.id,briefRevision:1,baseVersionId:null,story:{...story,pages:[...story.pages,...story.pages].slice(0,4)}});
+const checkedBatch=await call('save_story_brief',{draftId:batchDraft.id,briefRevision:1,brief:{studio:{batchQA:{[batchVersion.versionId+':0']:{page:0,count:2,status:'passed'}}}}});
+assert.equal((await api(`drafts/${batchDraft.id}/workshop`,'POST',{kind:'accept',stage:'batches',page:2,briefRevision:checkedBatch.brief_revision})).status,400);
+assert.equal((await api(`drafts/${batchDraft.id}/workshop`,'POST',{kind:'accept',stage:'batches',page:0,briefRevision:checkedBatch.brief_revision})).status,200);
+console.log('PASS: illustration approval applies only to the inspected page batch.');
+// Exercise the production flow with deterministic model output; no provider calls.
+const currentBatch=await call('get_story_draft',{draftId:batchDraft.id});
+const fullPages=[...story.pages,...story.pages].slice(0,4);
+let runtimeDraft=await call('save_story_brief',{draftId:batchDraft.id,briefRevision:currentBatch.brief_revision,brief:{studio:{scriptPages:Object.fromEntries(fullPages.map((p,i)=>[i,{title:p.title.vi,vi:p.passages.vi,en:p.passages.en}])),decisions:{story:{status:'accepted'},scenes:{status:'accepted'},style:{status:'accepted'},batches:{status:'outdated'}}}}});
+const realFetch=globalThis.fetch;let modelPages,modelEdits;
+Object.assign(env,{STUDIO_API_BASE:'https://fixture.invalid/v1',STUDIO_API_KEY:'fixture-only',STUDIO_MODEL:'fixture'});
+globalThis.fetch=async(_url,options)=>{const request=JSON.parse(options.body),raw=request.messages[1].content,ctx=JSON.parse(Array.isArray(raw)?raw[0].text:raw),index=ctx.request.page-1;return new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(modelEdits?{pageEdits:modelEdits.filter(e=>e.page===index+1),summary:'Focused art revision'}:{pages:[fullPages[index]],summary:'Fixture page'})},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});};
+async function generatedPair(page,expectStatus=200){modelPages=fullPages.slice(page,page+2);const r=await handleAPI(new Request('https://test/api/drafts/'+runtimeDraft.id+'/generate',{method:'POST',headers:{Origin:'https://test','Content-Type':'application/json'},body:JSON.stringify({briefRevision:runtimeDraft.brief_revision,stage:'batches',page})}),env);assert.equal(r.status,expectStatus);if(expectStatus!==200)return;const events=(await r.text()).trim().split('\n').map(JSON.parse);assert.ok(!events.some(e=>e.type==='error'),JSON.stringify(events));runtimeDraft=events.find(e=>e.type==='done').draft;return (await api('versions/'+runtimeDraft.latest_version)).data;}
+try{
+ const first=await generatedPair(0);
+ assert.equal(first.story.pages.length,2,'A rebuild retained obsolete later pages');
+ await generatedPair(2,409);
+ runtimeDraft=await call('save_story_brief',{draftId:runtimeDraft.id,briefRevision:runtimeDraft.brief_revision,brief:{studio:{...runtimeDraft.brief.studio,batchQA:{...runtimeDraft.brief.studio.batchQA,[first.id+':0']:{status:'passed',page:0,count:2}}}}});
+ runtimeDraft=(await api(`drafts/${runtimeDraft.id}/workshop`,'POST',{kind:'accept',stage:'batches',page:0,briefRevision:runtimeDraft.brief_revision})).data;
+ const second=await generatedPair(2);
+ assert.equal(second.story.pages.length,4);
+ assert.deepEqual(second.story.pages.slice(0,2),first.story.pages,'Appending changed the accepted pages');
+ assert.equal(runtimeDraft.brief.studio.batchQA[second.id+':0'].status,'passed');
+ assert.equal(runtimeDraft.brief.studio.batchQA[second.id+':2'].status,'pending');
+ assert.equal((await api(`drafts/${runtimeDraft.id}/workshop`,'POST',{kind:'accept',stage:'batches',page:2,briefRevision:runtimeDraft.brief_revision})).status,400);
+ // An art-only revision cannot change narration or untouched pages, and needs fresh QA.
+ const newArt=structuredClone(second.story.pages[2].art);newArt.background='#e8dcbc';
+ modelEdits=[{page:3,art:newArt}];
+ const rr=await handleAPI(new Request('https://test/api/drafts/'+runtimeDraft.id+'/generate',{method:'POST',headers:{Origin:'https://test','Content-Type':'application/json'},body:JSON.stringify({briefRevision:runtimeDraft.brief_revision,stage:'batches',page:2,frames:[{label:'Page 3 settled',image:'data:image/jpeg;base64,AA=='}]})}),env);
+ const re=(await rr.text()).trim().split('\n').map(JSON.parse);assert.ok(!re.some(e=>e.type==='error'),JSON.stringify(re));
+ runtimeDraft=re.find(e=>e.type==='done').draft;
+ const revised=(await api('versions/'+runtimeDraft.latest_version)).data;
+ assert.deepEqual(revised.story.pages[2],{...second.story.pages[2],art:newArt});
+ for(const i of [0,1,3])assert.deepEqual(revised.story.pages[i],second.story.pages[i],'Focused art revision changed an untouched page');
+ assert.deepEqual(await passages(revised.story),await passages(second.story),'Art revision invalidated cached narration');
+ assert.equal(runtimeDraft.brief.studio.batchQA[revised.id+':2'].status,'pending');
+ // Fail page two after page one is saved, then resume without regenerating page one.
+ modelEdits=null;let calls=[];let failSecond=true;const fixtureFetch=globalThis.fetch;
+ globalThis.fetch=async(url,opts)=>{const input=JSON.parse(opts.body),raw=input.messages[1].content,ctx=JSON.parse(Array.isArray(raw)?raw[0].text:raw);calls.push(ctx.request.page);if(ctx.request.page===2&&failSecond)throw new DOMException('timed out','TimeoutError');return fixtureFetch(url,opts);};
+ async function resumePair(resume=false){const response=await handleAPI(new Request('https://test/api/drafts/'+runtimeDraft.id+'/generate',{method:'POST',headers:{Origin:'https://test','Content-Type':'application/json'},body:JSON.stringify({briefRevision:runtimeDraft.brief_revision,stage:'batches',page:0,resume})}),env);const events=(await response.text()).trim().split('\n').map(JSON.parse);runtimeDraft=(await api('drafts/'+runtimeDraft.id)).data;return events;}
+ const interrupted=await resumePair();assert.equal(interrupted.find(e=>e.type==='error').errorCode,'model_timeout');
+ assert.equal(runtimeDraft.brief.runtime.status,'failed');assert.equal(Object.keys(runtimeDraft.brief.runtime.partial.pages).length,1);
+ assert.equal(runtimeDraft.latest_version,revised.id,'A partial pair replaced the saved version');
+ failSecond=false;const resumed=await resumePair(true);assert.ok(resumed.some(e=>e.type==='done'),JSON.stringify(resumed));
+ assert.deepEqual(calls,[1,2,2],'Resume regenerated a completed page');
+ assert.equal(runtimeDraft.brief.runtimeRuns.at(-2).errorCode,'model_timeout');assert.equal(runtimeDraft.brief.runtimeRuns.at(-1).status,'complete');
+ assert.ok(resumed.some(e=>e.type==='status'&&e.message==='Reusing saved page 1'));
+}finally{globalThis.fetch=realFetch;}
+console.log('PASS: changed-story rebuild, parent gate, batch append and preservation of unchanged inspected pages.');

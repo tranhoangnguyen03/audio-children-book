@@ -1,0 +1,299 @@
+import {loadCatalog, loadStory, loadPreview, preferredLanguage, readPreference, writePreference, canSaveOnDevice} from './preferences.js';
+import {ui} from './ui.js';
+
+const $ = id => document.getElementById(id);
+const audio = $('narration');
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let language = preferredLanguage();
+let page = 0;
+let beat = 0;
+let busy = false;
+let readAloud = false;
+let audioSequence = 0;
+let enteredAt = performance.now();
+let actionAt = enteredAt;
+let frame = 0;
+let story, entry, audioURL, scene;
+const warmedClips = new Map();
+let completed = false;
+const previewId = new URLSearchParams(location.search).get('preview');
+
+function saveProgress() {
+  if (previewId) return;
+  writePreference('progress:' + story.id, {
+    version: story.version, page, beat, language, completed, updatedAt: Date.now()
+  });
+  $('reader-storage-note').hidden = canSaveOnDevice();
+  $('reader-storage-note').textContent = ui[language].unsaved;
+}
+
+function updateAudioControls(message) {
+  const text = ui[language];
+  $('listen').textContent = readAloud ? text.stop : text.readToMe;
+  $('listen').setAttribute('aria-pressed', String(readAloud));
+  $('listen').disabled = busy;
+  $('voice-status').textContent = message || (readAloud ? text.reading : text.ready(story.narration.voice));
+}
+
+function clearAudio() {
+  audioSequence++;
+  audio.onended = null;
+  audio.onerror = null;
+  audio.onplaying = null;
+  audio.onwaiting = null;
+  audio.pause();
+}
+
+function passageURL(p = page, b = beat) {
+  const clip = language + '-' + p + '-' + b;
+  return story.audioFiles ? new URL(story.audioFiles[clip], location.origin).href : new URL(clip + '.mp3', audioURL).href;
+}
+
+function preparePassage(p = page, b = beat) {
+  const url = passageURL(p, b);
+  const src = warmedClips.get(url)?.src || url;
+  if (audio.getAttribute('src') !== src) {
+    audio.preload = 'auto';
+    audio.src = src;
+    audio.load();
+  }
+}
+
+function warmNextPassage() {
+  let p = page, b = beat + 1;
+  if (b >= story.pages[p].passages[language].length) { p++; b = 0; }
+  if (p >= story.pages.length) return;
+  const url = passageURL(p, b);
+  if (warmedClips.has(url)) return;
+  const clip = {};
+  warmedClips.set(url, clip);
+  // Fetch the next recording while the child reads. A blob avoids another
+  // authenticated media request when it is time to play, including on iOS.
+  fetch(url).then(response => {
+    if (!response.ok) throw new Error('Recording unavailable');
+    return response.blob();
+  }).then(blob => { clip.src = URL.createObjectURL(blob); })
+    .catch(() => warmedClips.delete(url));
+}
+
+function stopReading() {
+  readAloud = false;
+  clearAudio();
+  updateAudioControls();
+}
+
+function playPassage() {
+  clearAudio();
+  if (!readAloud) return;
+  const request = audioSequence;
+  const text = ui[language];
+  preparePassage();
+  audio.currentTime = 0;
+  audio.onplaying = () => {
+    if (request === audioSequence) updateAudioControls();
+  };
+  audio.onwaiting = () => {
+    if (request === audioSequence) updateAudioControls(text.loading);
+  };
+  audio.onended = () => {
+    if (request === audioSequence) updateAudioControls(text.waiting);
+  };
+  function failed() {
+    if (request !== audioSequence) return;
+    stopReading();
+    updateAudioControls(text.failed);
+  }
+  audio.onerror = failed;
+  updateAudioControls(text.loading);
+  audio.play().catch(failed);
+  warmNextPassage();
+}
+
+function renderText() {
+  const text = ui[language];
+  const current = story.pages[page];
+  document.documentElement.lang = language;
+  document.title = story.title[language];
+  $('book-name').textContent = story.title[language];
+  $('shelf-link').textContent = previewId ? (language === 'vi' ? 'Xem bản nháp' : 'Back to review') : text.library;
+  $('restart').textContent = text.restart;
+  $('restart').hidden = page === 0 && beat === 0;
+  $('restart').disabled = busy;
+  $('english').setAttribute('aria-pressed', String(language === 'en'));
+  $('vietnamese').setAttribute('aria-pressed', String(language === 'vi'));
+  document.querySelector('.language-switch').setAttribute('aria-label', text.language);
+  $('leaf').setAttribute('aria-label', text.storyPage);
+  $('title').textContent = current.title[language];
+  $('count').textContent = (page + 1) + ' / ' + story.pages.length;
+  $('count').setAttribute('aria-label', text.progress(page + 1, story.pages.length));
+  $('words').textContent = current.passages[language][beat];
+  $('art').setAttribute('aria-label', current.title[language] + '. ' + current.passages[language][beat]);
+  $('back').textContent = text.back;
+  $('back').hidden = page === 0 && beat === 0;
+  const pending = beat < current.passages[language].length - 1;
+  $('next').textContent = pending ? current.actions[language][beat] :
+    page === story.pages.length - 1 ? text.finish : text.next;
+  const hotspot = $('action');
+  hotspot.hidden = !pending || !current.hotspot;
+  if (!hotspot.hidden) {
+    const [left, top, width, height] = current.hotspot;
+    Object.assign(hotspot.style, {left:left+'%', top:top+'%', width:width+'%', height:height+'%'});
+    hotspot.setAttribute('aria-label', current.actions[language][beat]);
+  }
+  updateAudioControls();
+  if (!readAloud) preparePassage();
+  warmNextPassage();
+}
+
+function setBusy(value) {
+  busy = value;
+  for (const id of ['next','back','action','restart']) $(id).disabled = value;
+  updateAudioControls();
+}
+
+async function turn(destination, destinationBeat = 0) {
+  if (busy) return;
+  clearAudio();
+  preparePassage(destination, destinationBeat);
+  setBusy(true);
+  const leaf = $('leaf');
+  try {
+    if (!reducedMotion.matches) {
+      await leaf.animate([
+        {transform:'rotateY(0deg)',filter:'brightness(1)'},
+        {transform:'rotateY(-84deg)',filter:'brightness(.78)'}
+      ], {duration:340,easing:'ease-in',fill:'forwards'}).finished;
+    }
+    page = destination;
+    beat = destinationBeat;
+    completed = false;
+    enteredAt = performance.now();
+    actionAt = enteredAt - (beat ? 1200 : 0);
+    renderText();
+    saveProgress();
+    if (!reducedMotion.matches) {
+      await leaf.animate([
+        {transform:'rotateY(82deg)',filter:'brightness(.8)'},
+        {transform:'rotateY(-2deg)',filter:'brightness(1)',offset:.85},
+        {transform:'rotateY(0deg)',filter:'brightness(1)'}
+      ], {duration:650,easing:'ease-out',fill:'forwards'}).finished;
+    }
+  } finally {
+    leaf.getAnimations().forEach(animation => animation.cancel());
+    setBusy(false);
+  }
+  if (readAloud) playPassage();
+}
+
+function advance() {
+  if (busy) return;
+  const current = story.pages[page];
+  if (beat < current.passages[language].length - 1) {
+    clearAudio();
+    beat++;
+    actionAt = performance.now();
+    renderText();
+    saveProgress();
+    if (!reducedMotion.matches) $('words').animate([{opacity:.35},{opacity:1}], {duration:260});
+    if (readAloud) playPassage();
+    $('next').focus({preventScroll:true});
+    return;
+  }
+  if (page === story.pages.length - 1) {
+    completed = true;
+    saveProgress();
+    stopReading();
+    location.href = previewId ? '/studio.html?draft=' + story.id : './';
+    return;
+  }
+  turn(page + 1);
+}
+
+function setLanguage(value) {
+  if (language === value) return;
+  clearAudio();
+  language = value;
+  writePreference('language', language);
+  renderText();
+  saveProgress();
+  if (readAloud && !busy) playPassage();
+}
+
+function draw(time) {
+  scene.render({page, beat, enteredAt, actionAt, time});
+  frame = requestAnimationFrame(draw);
+}
+
+try {
+  const catalog = await loadCatalog();
+  const requested = new URLSearchParams(location.search).get('story');
+  entry = catalog.stories.find(item => item.id === requested);
+  if (!entry && !previewId) throw new Error('Story not in the published catalog');
+  const loaded = previewId ? await loadPreview(previewId) : await loadStory(entry);
+  ({story, audioURL} = loaded);
+  scene = loaded.createScene($('art'));
+  if (previewId) {
+    const requestedPage=Number(new URLSearchParams(location.search).get('page'));
+    if(Number.isInteger(requestedPage)&&requestedPage>=1&&requestedPage<=story.pages.length)page=requestedPage-1;
+    $('shelf-link').href = '/studio.html?draft=' + story.id;
+    const banner=document.createElement('div'); banner.className='preview-banner'; banner.textContent='Version ' + story.versionNumber + ' · Draft preview. Only your approval adds it to the bookshelf.';
+    document.body.prepend(banner);
+  }
+  const saved = readPreference('progress:' + story.id, null);
+  if (!previewId && saved && !saved.completed) {
+    page = Number.isInteger(saved.page) ? Math.max(0, Math.min(saved.page, story.pages.length - 1)) : 0;
+    beat = Number.isInteger(saved.beat) ? Math.max(0, Math.min(saved.beat, story.pages[page].passages[language].length - 1)) : 0;
+  }
+  enteredAt = performance.now();
+  actionAt = enteredAt - 1200;
+  $('english').onclick = () => setLanguage('en');
+  $('vietnamese').onclick = () => setLanguage('vi');
+  $('listen').onclick = () => {
+    if (readAloud) stopReading();
+    else {
+      readAloud = true;
+      playPassage();
+    }
+  };
+  $('next').onclick = advance;
+  $('action').onclick = advance;
+  $('back').onclick = () => {
+    if (busy) return;
+    if (beat > 0) {
+      clearAudio();
+      beat--;
+      actionAt = performance.now() - 1200;
+      renderText();
+      saveProgress();
+      if (readAloud) playPassage();
+    } else if (page > 0) {
+      turn(page - 1, story.pages[page - 1].passages[language].length - 1);
+    }
+  };
+  $('restart').onclick = () => turn(0, 0);
+  $('shelf-link').onclick = () => {
+    saveProgress();
+    stopReading();
+  };
+  window.addEventListener('pagehide', () => {
+    saveProgress();
+    stopReading();
+    cancelAnimationFrame(frame);
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(draw);
+    }
+  });
+  setBusy(false);
+  renderText();
+  saveProgress();
+  frame = requestAnimationFrame(draw);
+} catch {
+  $('voice-status').textContent = ui[language].loadError;
+  $('shelf-link').textContent = ui[language].library;
+  $('listen').disabled = true;
+  $('next').disabled = true;
+  $('leaf').hidden = true;
+}

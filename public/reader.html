@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#ece0c7"><title>Story reader</title>
+<link rel="stylesheet" href="./styles.css"><link rel="stylesheet" href="/studio.css">
+<script type="module" src="./reader.js"></script>
+</head>
+<body class="reader-page">
+<main class="reader-book">
+<header class="reader-top"><a id="shelf-link" href="./">Bookshelf</a><button id="restart" hidden>Start over</button></header>
+<p id="book-name"></p>
+<div class="reading-tools">
+<div class="language-switch" role="group" aria-label="Story language">
+<button id="english" lang="en" aria-pressed="true">English</button><button id="vietnamese" lang="vi" aria-pressed="false">Tiếng Việt</button>
+</div>
+<button id="listen" aria-pressed="false" disabled>Read to me</button>
+</div>
+<p id="voice-status" role="status">Loading story…</p>
+<audio id="narration" preload="none" hidden></audio>
+<section id="leaf" aria-label="Story page">
+<div class="reader-controls"><h1 id="title"></h1><span id="count" class="muted"></span></div>
+<figure><canvas width="1000" height="850" role="img" id="art"></canvas><button id="action" hidden></button></figure>
+<p id="words" aria-live="polite"></p>
+</section>
+<footer class="reader-footer"><button id="back" hidden>Back</button><button id="next" class="primary" disabled>Turn the page</button></footer>
+<p id="reader-storage-note" hidden></p>
+</main>
+</body>
+</html>
