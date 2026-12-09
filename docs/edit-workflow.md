@@ -7,7 +7,7 @@ One parent comment enters a durable job. The viewed page provides context, not a
 1. Save the comment and job together. Repeated submission of the same request ID returns that job. A different concurrent comment is rejected explicitly.
 2. Plan against an exact saved version. A meaningful unresolved choice produces one durable question and no edits. Clear requests execute without another approval gate.
 3. Execute at most two independent page tasks concurrently. Tasks that depend on changed pages wait for their outputs. The existing service worker renders only pages needed for visual tasks via its `needsFrames` protocol.
-4. Apply layer operations and allowed text/delivery changes. Code rejects changes outside the task scope. Preserve locked source sayings and untouched pages, layers and recordings. Save successful task outputs even when a sibling fails.
+4. Apply layer operations and allowed text/delivery changes. Code rejects changes outside the task scope. Preserve locked source sayings and untouched pages, layers and recordings. Save successful task outputs even when a sibling fails. Before a text edit creates page overrides on a legacy book, copy its complete existing script into the override map; later edits and review must retain every page.
 5. Commit one combined version, updated script/scene records and affected review state together. A deterministic version ID makes recovery after a lost commit response reuse the saved result.
 6. Generate only audio hashes newly introduced by the edit. Show affected pages and Before/After playback. Parent chooses Suggest an edit or Approve. Publishing remains separate.
 

@@ -96,7 +96,11 @@ export async function advanceEdit(env:any,j:any,input:any,save:(status?:string,e
  }
  // Commit the composite version, brief and review state in one transaction.
  const current=await getDraft(env,d.id);insist(current.latest_version===base.id&&current.brief_revision===j.request.briefRevision,'Draft changed during the edit.',409);
- const story=structuredClone(base.story),brief=structuredClone(current.brief),studio=brief.studio||={};studio.scriptPages||={};studio.scenePages||={};studio.decisions||={};studio.batchQA||={};
+ const story=structuredClone(base.story),brief=structuredClone(current.brief),studio=brief.studio||={};
+ // Legacy books keep their script in the saved story. Before writing a page
+ // override, retain the full script so later edits and review keep every page.
+ if(state.plan.tasks.some((t:any)=>t.facets.includes('text')))studio.scriptPages=Object.fromEntries(scriptsFor(current,base).map((p:any,i:number)=>[i,structuredClone(p)]));
+ studio.scenePages||={};studio.decisions||={};studio.batchQA||={};
  for(const t of state.plan.tasks){const out=state.outputs[t.page];story.pages[t.page-1]=out.page;if(t.facets.includes('text'))studio.scriptPages[t.page-1]={title:out.page.title.vi,en:out.page.passages.en,vi:out.page.passages.vi};if(out.scene)studio.scenePages[t.page-1]=out.scene;}
  const valid=validateStory(story),changed=new Set(state.plan.tasks.map((t:any)=>t.page-1));
  for(const b of batchPlan(scriptsFor(current,base).length,base,studio)){

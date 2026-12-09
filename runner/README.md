@@ -1,14 +1,14 @@
 # Papercraft background worker
 
-Status: implemented and tested locally. Background mode stays OFF until a worker is installed and verified on an always-on host. This repository alone does not make the deployed app durable.
+Deployment note: the production Site has background mode enabled and an external service worker. The source checkout is not that service host. For a new installation, keep background mode OFF until the service is installed and verified.
 
 ## What runs independently of the browser
 
 The parent submits a checkpoint job to the Site's D1 database and receives its ID immediately. A separate Node service claims it. Closing Studio does not close the worker's request. Reopening finds the stored job and polls its progress.
 
-The job includes generation, the existing prototype-only inspection/revision flow, and missing narration. Playable page pairs have no model review or automatic redraw. Each pair still stops for parent approval. Nothing approves or publishes a story automatically.
+The job includes generation, the existing prototype-only inspection/revision flow, and missing narration. Playable review batches have no model review or automatic redraw. Dynamic batching targets at most five initial rounds while preserving existing boundaries; two concurrent page requests is a separate limit. Each batch stops for parent approval. Nothing approves or publishes a story automatically.
 
-Completed pages and narration are saved as before. A worker renews a 90-second lease every 15 seconds. On a crash, a replacement claims the expired lease. If an earlier model request is still active, it waits for the existing five-minute request window to expire before resuming. Completed generation results are identified by job/round ID and reused even if the worker lost the success response. Unfinished model calls may need to run again; providers do not offer an exactly-once billing guarantee. Provider errors pause the job for parent-directed retry, rather than spending credits in an automatic retry loop.
+Completed pages and narration are saved as before. A worker renews a 90-second lease every 15 seconds. On a crash, a replacement claims the expired lease. If an earlier model request is still active, it waits for the existing five-minute request window to expire before resuming. Completed generation results are identified by job/round ID and reused even if the worker lost the success response. Unfinished model calls may need to run again; providers do not offer an exactly-once billing guarantee. Temporary model/network failures retry up to three times with saved backoff. Authentication and content errors stop. Narration-provider failures currently stop for retry; they do not use the model retry policy. Planned edits retain successful page tasks through sibling failure, use worker-rendered context, and commit one combined version.
 
 ## Install on an always-on Linux server
 

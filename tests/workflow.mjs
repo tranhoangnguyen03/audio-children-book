@@ -366,3 +366,33 @@ try{
  assert.equal((await api('drafts/'+editDraft.id)).data.brief.studio.scriptPages[0].en[0],'An updated first sentence.');
  console.log('PASS: composite text/visual/animation/voice edit, dependency ordering, transient failure reuses successful sibling, only changed audio generated.');
 }finally{globalThis.fetch=realFetch;}
+
+// Older saved books have no studio.scriptPages. A page edit must not turn the
+// script into a one-page map or lose later locked sayings on the next edit.
+const legacy=await call('create_story_draft',{title:'Legacy book edit',idea:'Keep every unedited page.'});
+const legacyBase=await call('save_story_version',{draftId:legacy.id,briefRevision:1,baseVersionId:null,story:{...story,pages:fullPages}});
+let legacyDraft=await call('save_story_brief',{draftId:legacy.id,briefRevision:1,brief:{signaturePhrases:{phrases:[{page:4,language:'vi',text:fullPages[3].passages.vi[0]}]}}});
+let legacyPage=2;
+globalThis.fetch=async(url,options)=>{
+ if(String(url).includes('elevenlabs.io'))return new Response(new Uint8Array([1,2,3]));
+ const {messages}=JSON.parse(options.body);
+ if(messages[0].content.includes('parent’s story edit planner'))return modelAnswer({summary:'Edit one sentence.',tasks:[{page:legacyPage,facets:['text'],instruction:'Update the English opening sentence only.',dependsOn:[]}]});
+ const ctx=JSON.parse(messages[1].content),p=structuredClone(ctx.page.passages);p.en[0]='Updated sentence on page '+legacyPage+'.';
+ return modelAnswer({summary:'Updated one sentence.',content:{passages:p}});
+};
+try{
+ for(const page of [2,4]){
+  legacyPage=page;
+  const queued=await api(`drafts/${legacy.id}/jobs`,'POST',{requestId:'legacy-edit-fixture-page-'+page,stage:'edit',page:page-1,versionId:legacyDraft.latest_version,briefRevision:legacyDraft.brief_revision,message:'Update only this English sentence.'});assert.equal(queued.status,202);
+  const lease=(await worker('claim')).data;let result;
+  do{result=(await worker('advance',lease)).data;}while(result.status==='running');
+  assert.equal(result.status,'complete',JSON.stringify(result));
+  legacyDraft=(await api('drafts/'+legacy.id)).data;
+  assert.equal(Object.keys(legacyDraft.brief.studio.scriptPages).length,4,'Editing a legacy page truncated the script');
+  const after=(await api('versions/'+legacyDraft.latest_version)).data;
+  for(const index of [0,2])assert.deepEqual(after.story.pages[index],fullPages[index]);
+  assert.equal(legacyDraft.brief.studio.scriptPages[3].vi[0],fullPages[3].passages.vi[0]);
+ }
+ assert.equal(legacyDraft.versions.length,3);assert.equal(legacyDraft.published_version,null);
+ console.log('PASS: consecutive legacy-book edits preserve complete scripts, later locked sayings, untouched pages and version history.');
+}finally{globalThis.fetch=realFetch;}
