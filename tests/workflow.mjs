@@ -265,3 +265,104 @@ for(const status of [401,503]){
  }finally{globalThis.fetch=realFetch;}
 }
 console.log('PASS: retries capped at three; authentication errors do not retry.');
+
+// Planned edits use one small submission, worker-rendered context and bounded patches.
+await build({entryPoints:['server/edits.ts'],outfile:'/tmp/story-workflow-test/edits.mjs',bundle:true,platform:'node',format:'esm'});
+const {applyEdit,validateEditPlan}=await import('/tmp/story-workflow-test/edits.mjs');
+const editDraft=await call('create_story_draft',{title:'Planned edit fixture',idea:'Make only the requested change.'});
+const editPages=structuredClone(fullPages);
+const duplicate=structuredClone(editPages[1].art.layers[0]);duplicate.id='duplicate-pig';editPages[1].art.layers.push(duplicate);
+const editBase=await call('save_story_version',{draftId:editDraft.id,briefRevision:1,baseVersionId:null,story:{...story,pages:editPages},notes:'Fixture before edit'});
+const editBrief=await call('save_story_brief',{draftId:editDraft.id,briefRevision:1,brief:{studio:{scriptPages:Object.fromEntries(editPages.map((p,i)=>[i,{title:p.title.vi,en:p.passages.en,vi:p.passages.vi}])),decisions:{story:{status:'accepted'},scenes:{status:'accepted'},style:{status:'accepted'},batches:{status:'needs_review'},['batch:'+editBase.versionId+':2']:{status:'accepted'}},batchQA:{[editBase.versionId+':0']:{page:0,count:2},[editBase.versionId+':2']:{page:2,count:2}}}}});
+let plannerCalls=0,editCalls=0,editTaskPages=[];
+const modelAnswer=value=>Response.json({choices:[{message:{content:JSON.stringify(value)},finish_reason:'stop'}]});
+globalThis.fetch=async(url,options)=>{
+ const {messages}=JSON.parse(options.body);if(messages[0].content.includes('parent’s story edit planner')){plannerCalls++;return modelAnswer({summary:'Remove only the duplicate pig on page 2.',tasks:[{page:2,facets:['visuals'],instruction:'Remove duplicate-pig.',dependsOn:[]}]});}
+ editCalls++;const raw=messages[1].content,ctx=JSON.parse(Array.isArray(raw)?raw[0].text:raw);editTaskPages.push(ctx.task.page);
+ assert.ok(ctx.frameLabels.every(label=>label.startsWith('Page 2,')),'Worker frames lost absolute page numbers');
+ return modelAnswer({summary:'Removed the extra pig.',operations:[{op:'remove',id:'duplicate-pig'}]});
+};
+try{
+ const request={requestId:'planned-edit-fixture-001',stage:'edit',page:0,contextPage:1,versionId:editBase.versionId,briefRevision:editBrief.brief_revision,message:'Remove the extra pig in the straw house.'};
+ const queued=await api(`drafts/${editDraft.id}/jobs`,'POST',request);assert.equal(queued.status,202);assert.equal(plannerCalls,0);
+ assert.equal((await api(`drafts/${editDraft.id}/jobs`,'POST',request)).data.id,queued.data.id);
+ assert.equal(db.prepare('SELECT count(*) n FROM feedback WHERE id=?').get(request.requestId).n,1);
+ assert.ok(!JSON.parse(db.prepare('SELECT request FROM studio_jobs WHERE id=?').get(request.requestId).request).frames,'Browser uploaded frames');
+ let lease=(await worker('claim')).data;let result=(await worker('advance',lease)).data;
+ assert.equal(result.state.phase,'edit_work');assert.equal(plannerCalls,1);
+ // Restart after the plan: never plan again.
+ db.prepare('UPDATE studio_jobs SET lease_until=0 WHERE id=?').run(lease.id);lease=(await worker('claim')).data;
+ const needs=(await worker('advance',lease)).data;assert.equal(needs.needsFrames,true);assert.equal(needs.story.pages.length,1);assert.deepEqual(needs.story.pages[0],editPages[1]);
+ const frames=await renderPrototypeFrames(needs.story);
+ result=(await worker('advance',{...lease,frames})).data;assert.equal(result.state.phase,'narration',JSON.stringify(result));
+ assert.equal(plannerCalls,1);assert.equal(editCalls,1);assert.deepEqual(editTaskPages,[2]);
+ const edited=(await api('versions/'+result.state.versionId)).data;
+ assert.equal(edited.story.pages[1].art.layers.length,editPages[1].art.layers.length-1);
+ for(const i of [0,2,3])assert.deepEqual(edited.story.pages[i],editPages[i]);
+ assert.deepEqual(edited.story.pages[1].art.layers,editPages[1].art.layers.slice(0,-1));
+ assert.deepEqual(await passages(edited.story),await passages({...story,pages:editPages}),'Visual edit invalidated narration');
+ const after=(await api('drafts/'+editDraft.id)).data;
+ assert.equal(after.brief.studio.decisions['batch:'+edited.id+':2'].status,'accepted');assert.equal(after.brief.editResult.baseVersionId,editBase.versionId);
+ assert.equal(after.brief_revision,edited.brief_revision,'Composite brief and version are inconsistent');
+ result=(await worker('advance',lease)).data;assert.equal(result.status,'complete');
+ // Simulate lost response after commit: same version, no repeated worker work.
+ const row=db.prepare('SELECT state FROM studio_jobs WHERE id=?').get(lease.id),savedState=JSON.parse(row.state);savedState.phase='edit_work';
+ db.prepare("UPDATE studio_jobs SET status='running',state=? WHERE id=?").run(JSON.stringify(savedState),lease.id);
+ result=(await worker('advance',lease)).data;assert.equal(result.state.versionId,edited.id);assert.equal(editCalls,1);
+ await worker('advance',lease);
+ console.log('PASS: one-page planner edit, atomic/idempotent submission, native worker frames, restart reuse, untouched layers/pages/audio, atomic composite version.');
+}finally{globalThis.fetch=realFetch;}
+
+assert.throws(()=>applyEdit(editPages[0],{facets:['animation']},{summary:'Bad rewrite',content:{title:{en:'New',vi:'Mới'}}}),/outside/);
+assert.throws(()=>applyEdit(editPages[0],{facets:['animation']},{summary:'Bad geometry',operations:[{op:'set',id:editPages[0].art.layers[0].id||'studio-layer-0',values:{paths:[]}}]}),/outside/);
+assert.throws(()=>validateEditPlan({summary:'Cycle',tasks:[{page:1,facets:['visuals'],instruction:'Edit',dependsOn:[2]},{page:2,facets:['visuals'],instruction:'Edit',dependsOn:[1]}]},2),/cycle/);
+const voiced=applyEdit(editPages[0],{facets:['voice']},{summary:'Calmer Vietnamese delivery.',voice:{vi:'calm'}}).page;
+const oldClips=await passages({...story,pages:[editPages[0]]}),newClips=await passages({...story,pages:[voiced]});
+assert.ok(newClips.filter(p=>p.language==='en').every(p=>oldClips.some(o=>o.hash===p.hash)));
+assert.ok(newClips.filter(p=>p.language==='vi').every(p=>!oldClips.some(o=>o.hash===p.hash)));
+// Ambiguous comments stop at a durable question without changing the version.
+const questionDraft=(await api('drafts/'+editDraft.id)).data;let questionCalls=0;
+globalThis.fetch=async()=>{questionCalls++;return modelAnswer({summary:'Need a narrator choice.',question:'Only Sarah is configured. Would you like calmer delivery from her?',tasks:[]});};
+try{
+ await api(`drafts/${editDraft.id}/jobs`,'POST',{requestId:'planned-question-fixture',stage:'edit',page:0,versionId:questionDraft.latest_version,briefRevision:questionDraft.brief_revision,message:'Use another voice.'});
+ const lease=(await worker('claim')).data,result=(await worker('advance',lease)).data;
+ assert.equal(result.status,'complete');assert.equal(result.state.phase,'edit_question');assert.equal(questionCalls,1);
+ assert.equal((await api('drafts/'+editDraft.id)).data.latest_version,questionDraft.latest_version);
+}finally{globalThis.fetch=realFetch;}
+console.log('PASS: scope enforcement, dependency validation, language-specific audio reuse and durable clarification without edits.');
+
+// A composite edit saves good siblings, resumes only failed work, then executes dependencies.
+const composite=(await api('drafts/'+editDraft.id)).data;const compositeBase=(await api('versions/'+composite.latest_version)).data;
+let failComposite=true,compositePlanning=0,compositeCalls=[],recorded=[];
+globalThis.fetch=async(url,options)=>{
+ if(String(url).includes('elevenlabs.io')){recorded.push(JSON.parse(options.body).text);return new Response(new Uint8Array([1,2,3]));}
+ const {messages}=JSON.parse(options.body);
+ if(messages[0].content.includes('parent’s story edit planner')){compositePlanning++;return modelAnswer({summary:'Change page 1 wording, page 2 colour, and page 3 motion.',tasks:[{page:1,facets:['text','voice'],instruction:'Change first English passage and calm Vietnamese.',dependsOn:[]},{page:2,facets:['visuals'],instruction:'Change the background.',dependsOn:[]},{page:3,facets:['animation'],instruction:'Move the first layer after page 2 is ready.',dependsOn:[2]}]});}
+ const raw=messages[1].content,ctx=JSON.parse(Array.isArray(raw)?raw[0].text:raw),p=ctx.task.page;compositeCalls.push(p);
+ if(p===2&&failComposite)return new Response('Unavailable',{status:503});
+ if(p===1){const text=structuredClone(ctx.page.passages);text.en[0]='An updated first sentence.';return modelAnswer({summary:'Changed one sentence and Vietnamese delivery.',content:{passages:text},voice:{vi:'calm'}});}
+ if(p===2)return modelAnswer({summary:'Changed the background only.',background:'#aabbcc'});
+ assert.equal(ctx.dependencies[0].pageNumber,2);assert.equal(ctx.dependencies[0].result.page.art.background,'#aabbcc');
+ return modelAnswer({summary:'Moved the first layer.',operations:[{op:'set',id:ctx.page.art.layers[0].id,values:{x:12}}]});
+};
+try{
+ await api(`drafts/${editDraft.id}/jobs`,'POST',{requestId:'planned-composite-fixture',stage:'edit',page:0,versionId:composite.latest_version,briefRevision:composite.brief_revision,message:'Make the three requested changes.'});
+ const lease=(await worker('claim')).data;await worker('advance',lease);
+ let next=(await worker('advance',lease)).data;assert.equal(next.story.pages.length,1);
+ let result=(await worker('advance',{...lease,frames:await renderPrototypeFrames(next.story)})).data;
+ assert.equal(result.status,'running');assert.equal(result.state.retryCount,1);assert.deepEqual(result.state.completedPages,[1]);
+ let state=JSON.parse(db.prepare('SELECT state FROM studio_jobs WHERE id=?').get(lease.id).state);state.retryAt=0;db.prepare('UPDATE studio_jobs SET state=? WHERE id=?').run(JSON.stringify(state),lease.id);failComposite=false;
+ next=(await worker('advance',lease)).data;assert.equal(next.story.pages.length,1);
+ await worker('advance',{...lease,frames:await renderPrototypeFrames(next.story)});
+ next=(await worker('advance',lease)).data;assert.equal(next.story.pages.length,1);
+ result=(await worker('advance',{...lease,frames:await renderPrototypeFrames(next.story)})).data;assert.equal(result.state.phase,'narration');
+ while(result.status==='running')result=(await worker('advance',lease)).data;
+ assert.equal(result.status,'complete');assert.equal(compositePlanning,1);assert.deepEqual(compositeCalls,[1,2,2,3]);
+ const after=(await api('versions/'+result.state.versionId)).data;
+ assert.deepEqual(after.story.pages[3],compositeBase.story.pages[3]);
+ const beforeHashes=new Set((await passages(compositeBase.story)).map(p=>p.hash));const changed=(await passages(after.story)).filter(p=>!beforeHashes.has(p.hash));
+ assert.equal(recorded.length,new Set(changed.map(p=>p.hash)).size,'Narration regenerated unaffected clips');
+ assert.ok(recorded.includes('[warmly] An updated first sentence.'));assert.ok(recorded.some(t=>t.startsWith('[calmly] ')));
+ assert.equal((await api('drafts/'+editDraft.id)).data.brief.studio.scriptPages[0].en[0],'An updated first sentence.');
+ console.log('PASS: composite text/visual/animation/voice edit, dependency ordering, transient failure reuses successful sibling, only changed audio generated.');
+}finally{globalThis.fetch=realFetch;}

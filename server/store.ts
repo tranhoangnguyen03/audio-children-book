@@ -37,9 +37,9 @@ export async function narrate(env:any,input:any){
  const v=await getVersion(env,input.versionId);insist(['building','changes_requested'].includes(v.status),'Narration is already finalized for this version.',409);insist(env.ELEVENLABS_API_KEY,'Narration is not configured.',503);
  const state=await audioStatus(env,v);const count=Math.min(2,Math.max(1,input.count||2));
  // One request per unique uncached passage, even when it appears on several pages.
- const missing=[...new Map(state.missing.map(part=>[part.hash,part])).values()].slice(0,count);
+ const missing=[...new Map(state.missing.filter(part=>!input.hashes||input.hashes.includes(part.hash)).map(part=>[part.hash,part])).values()].slice(0,count);
  const results=await Promise.allSettled(missing.map(async part=>{
-  const response=await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${VOICE.voiceId}?output_format=mp3_44100_128`,{method:'POST',headers:{'xi-api-key':env.ELEVENLABS_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({text:'[warmly] '+part.text,model_id:VOICE.model,language_code:part.language})});
+  const response=await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${VOICE.voiceId}?output_format=mp3_44100_128`,{method:'POST',headers:{'xi-api-key':env.ELEVENLABS_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({text:({warm:'[warmly] ',calm:'[calmly] ',cheerful:'[cheerfully] '}[part.delivery as string]||'[warmly] ')+part.text,model_id:VOICE.model,language_code:part.language})});
   if(!response.ok)throw new Problem(502,`Narration provider returned ${response.status}. Completed recordings are saved; retry after resolving the provider error.`);
   const bytes=await response.arrayBuffer();await env.BUCKET.put('audio/'+part.hash+'.mp3',bytes,{httpMetadata:{contentType:'audio/mpeg'}});
   await env.DB.prepare('INSERT OR IGNORE INTO narration (hash,created_at) VALUES (?,?)').bind(part.hash,now()).run();

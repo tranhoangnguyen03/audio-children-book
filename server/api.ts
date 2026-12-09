@@ -1,4 +1,4 @@
-import {activeJob,backgroundReady,enqueueJob,jobStatus,latestJob,workerAction,workerAdvanceResponse} from './jobs';
+import {retryEdit,activeJob,backgroundReady,enqueueJob,jobStatus,latestJob,workerAction,workerAdvanceResponse} from './jobs';
 import {generateCheckpoint,inspectFrames} from './runtime';
 import {modelReady} from './model';
 import initialCatalog from '../public/catalog.json';
@@ -18,6 +18,7 @@ export async function handleAPI(request:Request,env:any){
    insist(request.headers.get('Content-Type')?.includes('application/json'),'JSON request required.',415);
    insist(request.headers.get('Origin')===url.origin,'Open this action from the parent workspace.',403);
   }
+  if(path[0]==='client-error'&&request.method==='POST'){const body:any=await request.json();console.error('studio.client.error',JSON.stringify({requestId:String(body.requestId||'').slice(0,80),phase:String(body.phase||'').slice(0,80),message:String(body.message||'').slice(0,500)}));return json({saved:true});}
   if(path[0]==='runtime-config')return json({ready:modelReady(env),background:backgroundReady(env)});
   if(path[0]==='jobs'&&path[1]&&request.method==='GET')return json(await jobStatus(env,path[1]));
   if(path[0]==='catalog'){
@@ -43,6 +44,7 @@ export async function handleAPI(request:Request,env:any){
    if(!path[1]){if(request.method==='POST'){const input:any=await request.json();insist(input.kind!=='original','Custom stories are coming later. Choose an established story.');return json(await createDraft(env,input),201);}return json(await rows(env,'SELECT id,title,brief_revision,latest_version,published_version,created_at,updated_at FROM drafts ORDER BY updated_at DESC'));}
    if(request.method==='GET')return json(path[2]==='jobs'?await latestJob(env,path[1]):await getDraft(env,path[1]));
    const input:any=await request.json();input.draftId=path[1];
+   if(path[2]==='retry-edit')return json(await retryEdit(env,input),202);
    if(path[2]==='jobs')return json(await enqueueJob(env,input),202);
    if(backgroundReady(env))insist(!await activeJob(env,input.draftId),'This story has a background job in progress. Wait for it to finish.',409);
    if(path[2]==='generate')return await generateCheckpoint(env,input);

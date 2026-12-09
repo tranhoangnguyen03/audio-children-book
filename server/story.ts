@@ -10,6 +10,7 @@ export function validateStory(s:any){
   if(s.renderer==='little-red')insist(s.pages.length===7,'The existing Little Red scene has seven pages.');
   for(const [i,p] of s.pages.entries()){
     bilingual(p.title,`Page ${i+1} title`);
+    if(p.narrationDelivery)insist(Object.keys(p.narrationDelivery).every(k=>['en','vi'].includes(k))&&Object.values(p.narrationDelivery).every(v=>['warm','calm','cheerful'].includes(String(v))),'Invalid narration delivery.');
     const n=p.passages?.en?.length;insist(n>=1&&n<=8&&p.passages?.vi?.length===n,`Page ${i+1}: match English and Vietnamese passage counts (1–8).`);
     for(const lang of ['en','vi']){p.passages[lang].forEach((v:any)=>text(v,'Passage',2000));insist(Array.isArray(p.actions?.[lang])&&p.actions[lang].length===n-1,'Provide one action label for each reveal.');p.actions[lang].forEach((v:any)=>text(v,'Action',100));}
     if(p.hotspot!=null)insist(Array.isArray(p.hotspot)&&p.hotspot.length===4&&p.hotspot.every((v:any)=>Number.isFinite(v)&&v>=0&&v<=100),'Hotspots use four percentages.');
@@ -39,14 +40,14 @@ export function validateStory(s:any){
   // Keep only the supported declarative package. Drafts never run uploaded code.
   return {title:s.title,description:s.description,renderer:s.renderer,pages:s.pages,narration:VOICE};
 }
-export async function audioHash(language:string,passage:string){
-  const bytes=new TextEncoder().encode(JSON.stringify([VOICE.voiceId,VOICE.model,language,passage]));
+export async function audioHash(language:string,passage:string,delivery='warm'){
+  const bytes=new TextEncoder().encode(JSON.stringify(delivery==='warm'?[VOICE.voiceId,VOICE.model,language,passage]:[VOICE.voiceId,VOICE.model,language,passage,delivery]));
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
 }
 export async function passages(story:any){
   const list:any[]=[];
   for(let page=0;page<story.pages.length;page++)for(const language of ['en','vi'])for(let beat=0;beat<story.pages[page].passages[language].length;beat++){
-    const value=story.pages[page].passages[language][beat];list.push({page,beat,language,text:value,hash:await audioHash(language,value)});
+    const value=story.pages[page].passages[language][beat];const delivery=story.pages[page].narrationDelivery?.[language]||'warm';list.push({page,beat,language,text:value,delivery,hash:await audioHash(language,value,delivery)});
   }
   return list;
 }
