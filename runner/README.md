@@ -1,5 +1,7 @@
 # Papercraft background worker
 
+For independent hosting without Sites, use [the standalone guide](../docs/self-hosting.md) and the service files in `selfhost/`. The instructions below describe the existing Sites deployment.
+
 Deployment note: the production Site has background mode enabled and an external service worker. The source checkout is not that service host. For a new installation, keep background mode OFF until the service is installed and verified.
 
 ## What runs independently of the browser

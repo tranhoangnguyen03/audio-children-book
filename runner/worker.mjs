@@ -6,7 +6,7 @@ export async function runWorker({origin,siteToken,workerKey,signal,fetchImpl=fet
  const base=new URL(origin);if(!['https:','http:'].includes(base.protocol))throw Error('Invalid Site URL');
  if(base.protocol!=='https:'&&!['127.0.0.1','localhost'].includes(base.hostname))throw Error('Use HTTPS for hosted workers');
  async function post(action,body){
-  const response=await fetchImpl(new URL('/api/worker/'+action,base),{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+workerKey,'OAI-Sites-Authorization':'Bearer '+siteToken},body:JSON.stringify(body),signal});
+  const response=await fetchImpl(new URL('/api/worker/'+action,base),{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+workerKey,...(siteToken?{'OAI-Sites-Authorization':'Bearer '+siteToken}:{})},body:JSON.stringify(body),signal});
   if(response.ok&&response.headers.get('Content-Type')?.includes('application/x-ndjson')){
    let buffer='',result;const reader=response.body.getReader(),decoder=new TextDecoder();
    const consume=line=>{if(!line.trim())return;const event=JSON.parse(line);if(event.type==='done')result=event.result;if(event.type==='error')throw Error(event.message);};
@@ -45,7 +45,7 @@ export async function renderPrototypeFrames(story){
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const {STUDIO_SITE_URL,STUDIO_SITE_TOKEN,STUDIO_WORKER_KEY}=process.env;
- if(!STUDIO_SITE_URL||!STUDIO_SITE_TOKEN||!STUDIO_WORKER_KEY)throw Error('Set STUDIO_SITE_URL, STUDIO_SITE_TOKEN and STUDIO_WORKER_KEY');
+ if(!STUDIO_SITE_URL||!STUDIO_WORKER_KEY)throw Error('Set STUDIO_SITE_URL and STUDIO_WORKER_KEY; Sites hosting also requires STUDIO_SITE_TOKEN.');
  const controller=new AbortController();for(const signal of ['SIGTERM','SIGINT'])process.once(signal,()=>controller.abort());
  await runWorker({origin:STUDIO_SITE_URL,siteToken:STUDIO_SITE_TOKEN,workerKey:STUDIO_WORKER_KEY,signal:controller.signal,renderFrames:renderPrototypeFrames});
 }

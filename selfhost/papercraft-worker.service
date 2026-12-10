@@ -1,0 +1,21 @@
+[Unit]
+Description=Papercraft Studio standalone generation worker
+After=network-online.target papercraft-app.service
+Wants=network-online.target papercraft-app.service
+
+[Service]
+Type=simple
+User=papercraft
+WorkingDirectory=/opt/papercraft
+EnvironmentFile=/etc/papercraft/selfhost.env
+ExecStart=/usr/bin/node /opt/papercraft/runner/worker.mjs
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
