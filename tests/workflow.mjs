@@ -396,3 +396,66 @@ try{
  assert.equal(legacyDraft.versions.length,3);assert.equal(legacyDraft.published_version,null);
  console.log('PASS: consecutive legacy-book edits preserve complete scripts, later locked sayings, untouched pages and version history.');
 }finally{globalThis.fetch=realFetch;}
+
+// Storyboard revisions include unbuilt pages and scene continuity, preserve the
+// playable/published version, and resume saved work without another plan.
+const sd=await call('create_story_draft',{title:'Storyboard escape fixture',idea:'Three brothers find shelter.'});
+const sv=await call('save_story_version',{draftId:sd.id,briefRevision:1,baseVersionId:null,story:{...story,pages:[fullPages[0]]}});
+const originalScripts=Object.fromEntries(fullPages.map((p,i)=>[i,{title:p.title.vi,en:p.passages.en,vi:p.passages.vi}]));
+const scene=(result)=>({start:'At the house.',action:'Run to shelter.',target:'Brother at the door.',trigger:'The house falls.',result});
+const originalScenes=Object.fromEntries(fullPages.map((_,i)=>[i,scene('Original scene '+i)]));
+let sdraft=await call('save_story_brief',{draftId:sd.id,briefRevision:1,brief:{source:'Parent supplied telling',studio:{scriptPages:originalScripts,scenePages:originalScenes,decisions:{story:{status:'accepted'},scenes:{status:'accepted'},style:{status:'accepted'}}},signaturePhrases:{phrases:[{page:1,language:'vi',text:fullPages[0].passages.vi[0]}]}}});
+let sPlans=0,sTasks=[],failStory=true;
+globalThis.fetch=async(url,options)=>{
+ assert.ok(!String(url).includes('elevenlabs'),'Storyboard revision generated narration');
+ const {messages}=JSON.parse(options.body),ctx=JSON.parse(messages[1].content);
+ if(messages[0].content.includes('storyboard revision planner')){
+  sPlans++;assert.equal(ctx.pages.length,4);assert.equal(ctx.pages[3].illustrated,false);
+  return modelAnswer({mode:'pages',summary:'The brothers escape and remain present in later scenes.',adaptation:'All three brothers survive.',visualWorldChanged:false,tasks:[{page:2,facets:['text','scene'],instruction:'Eldest escapes.',dependsOn:[]},{page:4,facets:['text','scene'],instruction:'Both brothers escape.',dependsOn:[]},{page:3,facets:['scene'],instruction:'Show the eldest sheltering.',dependsOn:[2]}]});
+ }
+ const p=ctx.task.page;sTasks.push(p);if(p===4&&failStory)return new Response('Unavailable',{status:503});
+ if(p===3){assert.ok(ctx.dependencies[0].script.en[0].includes('escapes'));return modelAnswer({summary:'The eldest remains present.',scene:scene('Two brothers together.')});}
+ const script=structuredClone(originalScripts[p-1]);script.en[0]=p===2?'The eldest escapes to his brother.':'Both brothers escape to the brick house.';script.vi[0]=p===2?'Anh cả chạy sang nhà em.':'Hai anh chạy sang nhà gạch.';
+ return modelAnswer({summary:'The pigs escape safely.',script,scene:scene('Safe with their brother.')});
+};
+try{
+ const request={requestId:'storyboard-escape-fixture',stage:'story',page:1,briefRevision:sdraft.brief_revision,message:'The pigs escape instead of being eaten. Keep later scenes consistent.'};
+ const queued=await api(`drafts/${sd.id}/jobs`,'POST',request);assert.equal(queued.status,202);
+ assert.equal((await api(`drafts/${sd.id}/jobs`,'POST',request)).data.id,request.requestId);
+ assert.equal(db.prepare('SELECT count(*) n FROM feedback WHERE id=?').get(request.requestId).n,1);
+ let lease=(await worker('claim')).data;await worker('advance',lease);
+ let result=(await worker('advance',lease)).data;assert.equal(result.state.retryCount,1);assert.deepEqual(result.state.completedPages,[2]);
+ const saved=JSON.parse(db.prepare('SELECT state FROM studio_jobs WHERE id=?').get(lease.id).state);saved.retryAt=0;
+ db.prepare('UPDATE studio_jobs SET state=?,lease_until=0 WHERE id=?').run(JSON.stringify(saved),lease.id);failStory=false;lease=(await worker('claim')).data;
+ do{result=(await worker('advance',lease)).data;}while(result.status==='running');
+ assert.equal(result.status,'complete',JSON.stringify(result));assert.equal(sPlans,1);assert.deepEqual(sTasks,[2,4,4,3]);
+ sdraft=(await api('drafts/'+sd.id)).data;
+ assert.deepEqual(sdraft.brief.studio.scriptPages[0],originalScripts[0]);assert.deepEqual(sdraft.brief.studio.scriptPages[2],originalScripts[2]);assert.deepEqual(sdraft.brief.studio.scenePages[0],originalScenes[0]);
+ assert.equal(sdraft.brief.studio.scenePages[2].result,'Two brothers together.');assert.equal(sdraft.brief.studio.decisions.style.status,'accepted');assert.equal(sdraft.brief.studio.decisions.scenes.status,'needs_review');assert.equal(sdraft.brief.studio.decisions.batches.status,'outdated');
+ assert.equal(sdraft.latest_version,sv.versionId);assert.equal(sdraft.versions.length,1);assert.equal(sdraft.published_version,null);assert.deepEqual((await api('versions/'+sv.versionId)).data.story.pages,[fullPages[0]]);
+ const revision=sdraft.brief_revision;
+ db.prepare("UPDATE studio_jobs SET status='running',state=? WHERE id=?").run(JSON.stringify({...result.state,phase:'storyboard_work'}),lease.id);
+ assert.equal((await worker('advance',lease)).data.status,'complete');assert.equal((await api('drafts/'+sd.id)).data.brief_revision,revision);assert.equal(sPlans,1);
+ console.log('PASS: scoped bilingual storyboard and downstream scene edits, unbuilt pages, atomic submission, restart reuse, idempotent assembly, no artwork/audio/publication changes.');
+}finally{globalThis.fetch=realFetch;}
+// Quote conflict asks a durable question without changing text or brief revision.
+globalThis.fetch=async()=>modelAnswer({mode:'pages',summary:'Resolve the locked saying.',question:'Keep the exact saying, and soften the surrounding text instead?',tasks:[]});
+try{
+ await api(`drafts/${sd.id}/jobs`,'POST',{requestId:'storyboard-quote-question',stage:'story',page:0,briefRevision:sdraft.brief_revision,message:'Rewrite the locked saying.'});
+ const lease=(await worker('claim')).data,result=(await worker('advance',lease)).data;
+ assert.equal(result.status,'complete');assert.equal(result.state.phase,'storyboard_question');
+ assert.equal((await api('drafts/'+sd.id)).data.brief_revision,sdraft.brief_revision);
+}finally{globalThis.fetch=realFetch;}
+// A structural request uses one whole-story worker and moves, never rewrites, quotes.
+let structureCalls=0;
+globalThis.fetch=async(url,options)=>{
+ structureCalls++;const {messages}=JSON.parse(options.body),ctx=JSON.parse(messages[1].content);
+ if(messages[0].content.includes('storyboard revision planner')){assert.ok(ctx.comment.includes('Question:'));assert.ok(ctx.comment.includes('Parent answer:'));return modelAnswer({mode:'restructure',summary:'Move the opening to the end.',adaptation:'Same telling, reordered.',visualWorldChanged:false,instruction:'Move the first page to the end and preserve sayings.',tasks:[]});}
+ const pages=Object.values(sdraft.brief.studio.scriptPages);return modelAnswer({summary:'Reordered pages.',pages:[...pages.slice(1),pages[0]],scenes:[scene('A'),scene('B'),scene('C'),scene('D')],quotePages:[4]});
+};
+try{
+ await api(`drafts/${sd.id}/jobs`,'POST',{requestId:'storyboard-restructure-test',stage:'story',page:0,briefRevision:sdraft.brief_revision,message:'Yes, preserve the saying. Move its page to the end.'});
+ const lease=(await worker('claim')).data;await worker('advance',lease);const result=(await worker('advance',lease)).data;assert.equal(result.status,'complete',JSON.stringify(result));assert.equal(structureCalls,2);
+ const changed=(await api('drafts/'+sd.id)).data;assert.equal(changed.brief.signaturePhrases.phrases[0].page,4);assert.equal(changed.brief.signaturePhrases.phrases[0].text,fullPages[0].passages.vi[0]);assert.deepEqual(changed.brief.studio.scriptPages[3],originalScripts[0]);assert.equal(changed.latest_version,sv.versionId);
+ console.log('PASS: quote conflict pauses without edits, clarification survives, structural worker preserves verbatim quotes and existing versions.');
+}finally{globalThis.fetch=realFetch;}
