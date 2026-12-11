@@ -11,7 +11,7 @@ export async function getDraft(env:any,draftId:string){
  return {...d,brief:JSON.parse(d.brief),versions:versions.map((v:any)=>({...v,review:v.review?JSON.parse(v.review):null})),feedback:await rows(env,'SELECT * FROM feedback WHERE draft_id=? ORDER BY created_at',draftId)};
 }
 export async function createDraft(env:any,input:any){
- const draftId=id(),date=now();const title=text(input.title,'Title',200);const defaults=input.kind==='traditional'?establishedDefaults(title):{};const brief={...defaults,idea:text(input.idea||defaults.idea,'Idea'),source:input.source||defaults.source||'',audience:input.audience||'A young child, reading with a parent',tone:input.tone||'Warm and lively',length:input.length||'4–7 pages',languages:['en','vi'],narration:'female',direction:input.direction||defaults.direction||''};
+ const draftId=id(),date=now();const title=text(input.title,'Title',200);const defaults:any=input.kind==='traditional'?establishedDefaults(title):{};const brief={...defaults,idea:text(input.idea||defaults.idea,'Idea'),source:input.source||defaults.source||'',audience:input.audience||'A young child, reading with a parent',tone:input.tone||'Warm and lively',length:input.length||'4–7 pages',languages:['en','vi'],narration:'female',direction:input.direction||defaults.direction||''};
 
  await env.DB.prepare('INSERT INTO drafts (id,title,brief,created_at,updated_at) VALUES (?,?,?,?,?)').bind(draftId,title,JSON.stringify(brief),date,date).run();return getDraft(env,draftId);
 }

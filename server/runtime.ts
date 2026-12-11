@@ -87,7 +87,7 @@ export async function generateCheckpoint(env:any,input:any){
     const failed=results.find(r=>r.status==='rejected');if(failed?.status==='rejected')throw failed.reason;
     content={pages:Array.from({length:count},(_,i)=>job.partial.pages[String(page+i)]),summary:Array.from({length:count},(_,i)=>job.partial.summaries[String(page+i)]).join(' ').slice(0,3900)};
    }else{
-    progress({label:{story:'Writing the bilingual story',scenes:'Planning character actions',style:'Drawing cast and visual studies'}[stage],unit:1,total:1});
+    progress({label:({story:'Writing the bilingual story',scenes:'Planning character actions',style:'Drawing cast and visual studies'} as Record<string,string>)[stage],unit:1,total:1});
     content=await runModel(stageFormats[stage],context,input.frames||[]);
    }
    progress({label:'Saving the proposal'});

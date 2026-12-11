@@ -8,12 +8,11 @@ Read README.md, docs/self-hosting.md and docs/edit-workflow.md before changing r
 - server/: shared workflow, prompts, edits, jobs, validation and narration cache.
 - selfhost/: Node HTTP server, SQLite/local audio adapter, backup/restore and Linux services.
 - runner/: browser-independent worker and native frame rendering.
-- app/, worker/, vite.config.ts: existing Sites/Cloudflare deployment adapter.
-- drizzle/: ordered SQL migrations shared by both storage paths.
+- drizzle/: ordered SQL migrations.
 - tests/workflow.mjs: core outcomes with deterministic providers.
 - tests/selfhost.mjs: real local HTTP/server/worker and backup round trip; no paid providers.
 
-Run `npm ci`, `npm ci --prefix runner`, `npm run selfhost:build`, `npm test`, and `npm run test:selfhost`. Read docs/self-hosting.md for configuration. Rebuild after changing server TypeScript; public assets are served directly. Tests need no .env or real keys.
+Run `npm ci`, `npm ci --prefix runner`, `npm run check`, `npm run build`, `npm test`, and `npm run test:selfhost`. Read docs/self-hosting.md for configuration. Rebuild after changing server TypeScript; public assets are served directly. Tests need no .env or real keys.
 
 Keep one natural-language comment interface. The viewed page supplies context, not a scope restriction. Preserve exact supplied sayings, bilingual meaning, accepted story variants and existing versions. Tấm Cám uses the child-friendly ending without Tấm’s revenge. Publication always requires the parent's explicit choice of an exact reviewed version.
 

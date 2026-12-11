@@ -34,7 +34,8 @@ Read [the self-hosting guide](docs/self-hosting.md) for Linux services, private 
 ## Verify and collaborate
 
 ```sh
-npm run selfhost:build
+npm run check
+npm run build
 npm test
 npm run test:selfhost
 ```
@@ -52,8 +53,4 @@ At playable review the choices are Suggest an edit or Approve. Approval does not
 
 [Edit workflow](docs/edit-workflow.md) describes the implemented planners, recovery and limits. Storyboard revisions include unillustrated pages; visual edits target existing paper-layer pages. Visual planning and initial synthesis still use their existing generation flows.
 
-## Existing Sites deployment
-
-The Sites path remains in `app/`, `worker/`, `vite.config.ts` and `.openai/hosting.json`, with Cloudflare D1/R2 bindings. `npm run dev` and `npm run build` use that path; they are **not** the standalone commands above. Sites access settings and source publication are managed outside GitHub. See [the Sites worker guide](runner/README.md).
-
-Git contains application/worker source, migrations, build scripts, tests and sample assets. It does not contain live drafts, private recordings, credentials, access grants or hosted service state. Back up workspace data separately. The included Little Red book and its recordings are static sample assets; later family books live in the database/audio store.
+Git contains application/worker source, migrations, build scripts, tests and sample assets. It does not contain live drafts, private recordings, credentials, access grants or hosted service state. Back up workspace data separately. The included Little Red book assets are static sample files used by tests; family books live in the database/audio store.
