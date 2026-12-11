@@ -32,6 +32,9 @@ try{
  assert.equal(goodLogin.status,303);const cookie=goodLogin.headers.get('set-cookie')?.split(';')[0];assert.ok(cookie?.startsWith('papercraft_session='));
  assert.equal((await fetch(origin+'/studio.html',{headers:{Cookie:cookie}})).status,200);
  assert.equal((await fetch(origin+'/studio.html',{headers:{Authorization:auth}})).status,200);
+ const studioAsset=await fetch(origin+'/studio.js',{headers:{Cookie:cookie}});assert.equal(studioAsset.status,200);
+ const studioEtag=studioAsset.headers.get('etag');assert.ok(studioEtag);
+ assert.equal((await fetch(origin+'/studio.js',{headers:{Cookie:cookie,'If-None-Match':studioEtag}})).status,304);
  const sendHost=(method,path,headers,body='')=>new Promise((resolve,reject)=>{const r=httpRequest({hostname:'127.0.0.1',port,method,path,headers},res=>{res.resume();res.on('end',()=>resolve({status:res.statusCode,headers:res.headers}));});r.on('error',reject);r.end(body);});
  assert.equal((await sendHost('GET','/studio.html',{Host:'unknown.invalid'})).status,400);
  assert.equal((await sendHost('GET','/studio.html',{Host:'studio-alt.example'})).status,401);

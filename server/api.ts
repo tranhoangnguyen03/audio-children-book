@@ -4,7 +4,7 @@ import {modelReady} from './model';
 import initialCatalog from '../public/catalog.json';
 import {Problem,insist} from './story';
 import {studioAction} from './studio';
-import {rows,one,getDraft,getVersion,createDraft,saveBrief,addFeedback,approve,unpublish,storyPackage,audioStatus,narrate} from './store';
+import {rows,one,getDraft,getVersion,createDraft,saveBrief,addFeedback,approve,unpublish,storyPackage,audioStatus,draftReadiness,narrate} from './store';
 export const json=(value:any,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 export async function handleAPI(request:Request,env:any){
  try {
@@ -42,7 +42,7 @@ export async function handleAPI(request:Request,env:any){
   }
   if(path[0]==='drafts'){
    if(!path[1]){if(request.method==='POST'){const input:any=await request.json();insist(input.kind!=='original','Custom stories are coming later. Choose an established story.');return json(await createDraft(env,input),201);}return json(await rows(env,'SELECT id,title,brief_revision,latest_version,published_version,created_at,updated_at FROM drafts ORDER BY updated_at DESC'));}
-   if(request.method==='GET')return json(path[2]==='jobs'?await latestJob(env,path[1]):await getDraft(env,path[1]));
+   if(request.method==='GET')return json(path[2]==='jobs'?await latestJob(env,path[1]):path[2]==='readiness'?await draftReadiness(env,path[1]):await getDraft(env,path[1]));
    const input:any=await request.json();input.draftId=path[1];
    if(path[2]==='retry-edit')return json(await retryEdit(env,input),202);
    if(path[2]==='jobs')return json(await enqueueJob(env,input),202);

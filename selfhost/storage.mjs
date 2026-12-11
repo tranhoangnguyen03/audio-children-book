@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,readFileSync,readdirSync,writeFileSync,renameSync,existsSync} from 'node:fs';
 import {join,resolve} from 'node:path';
-import {createHash,randomUUID} from 'node:crypto';
+import {randomUUID} from 'node:crypto';
 export const root=resolve(import.meta.dirname,'..');
 export function openStore(directory){
  const dir=resolve(directory);mkdirSync(dir,{recursive:true,mode:0o700});
@@ -19,7 +19,7 @@ export function openStore(directory){
  const fileFor=key=>{if(!/^audio\/[0-9a-f]{64}\.mp3$/.test(key))throw Error('Invalid audio key');return join(dir,key);};
  const BUCKET={async put(key,value){const file=fileFor(key),temp=file+'.'+randomUUID()+'.tmp';writeFileSync(temp,Buffer.from(value),{mode:0o600});renameSync(temp,file);},async get(key,{range}={}){
   const file=fileFor(key);if(!existsSync(file))return null;const bytes=readFileSync(file),size=bytes.length;
-  const object={body:bytes,size,httpEtag:'"'+createHash('sha256').update(bytes).digest('hex')+'"'};
+  const object={body:bytes,size,httpEtag:'"'+key.slice(6,-4)+'-'+size+'"'};
   const header=range?.get('range');if(!header)return object;
   const match=/^bytes=(\d*)-(\d*)$/.exec(header);if(!match||(!match[1]&&!match[2]))return object;
   const offset=match[1]?Number(match[1]):Math.max(0,size-Number(match[2]));

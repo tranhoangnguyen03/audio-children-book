@@ -141,8 +141,10 @@ function renderText() {
     hotspot.setAttribute('aria-label', current.actions[language][beat]);
   }
   updateAudioControls();
-  if (!readAloud) preparePassage();
-  warmNextPassage();
+  if (readAloud) {
+    preparePassage();
+    warmNextPassage();
+  }
 }
 
 function setBusy(value) {
@@ -154,7 +156,7 @@ function setBusy(value) {
 async function turn(destination, destinationBeat = 0) {
   if (busy) return;
   clearAudio();
-  preparePassage(destination, destinationBeat);
+  if (readAloud) preparePassage(destination, destinationBeat);
   setBusy(true);
   const leaf = $('leaf');
   try {
@@ -226,11 +228,21 @@ function draw(time) {
 }
 
 try {
-  const catalog = await loadCatalog();
-  const requested = new URLSearchParams(location.search).get('story');
-  entry = catalog.stories.find(item => item.id === requested);
-  if (!entry && !previewId) throw new Error('Story not in the published catalog');
-  const loaded = previewId ? await loadPreview(previewId) : await loadStory(entry);
+  let loaded;
+  if (previewId) {
+    loaded = await loadPreview(previewId);
+  } else {
+    const requested = new URLSearchParams(location.search).get('story');
+    if (!requested) throw new Error('Story not specified');
+    try {
+      loaded = await loadStory({package: '/api/stories/' + encodeURIComponent(requested)});
+    } catch {
+      const catalog = await loadCatalog();
+      entry = catalog.stories.find(item => item.id === requested);
+      if (!entry) throw new Error('Story not in the published catalog');
+      loaded = await loadStory(entry);
+    }
+  }
   ({story, audioURL} = loaded);
   scene = loaded.createScene($('art'));
   if (previewId) {

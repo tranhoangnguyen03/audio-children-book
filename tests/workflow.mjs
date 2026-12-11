@@ -40,6 +40,11 @@ assert.equal((await api(`drafts/${d.id}/approve`,'POST',{versionId:v3.versionId}
 assert.equal((await api(`drafts/${d.id}/approve`,'POST',{versionId:v1.versionId})).status,200,'Older reviewed version should be publishable');
 assert.equal((await call('get_story_draft',{draftId:d.id})).latest_version,v3.versionId,'Publishing changed latest draft');
 assert.equal((await api('stories/'+d.id)).data.version,v1.versionId);
+const bulkReadiness=await api(`drafts/${d.id}/readiness`);
+assert.equal(bulkReadiness.status,200);
+assert.deepEqual(bulkReadiness.data[v1.versionId],(await api(`versions/${v1.versionId}/readiness`)).data);
+assert.equal(Object.keys(bulkReadiness.data).length,3);
+assert.equal((await api('drafts/missing-draft-id/readiness')).status,404);
 const d2=await call('create_story_draft',{title:'Parent review',idea:'Test parent review separately from publishing.'});
 const vp=await call('save_story_version',{...args,draftId:d2.id});
 const parentChecks={plot:true,translation:true,visuals:true,interaction:true,narration:true};
