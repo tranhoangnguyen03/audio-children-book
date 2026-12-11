@@ -44,3 +44,8 @@ yarn-error.log*
 
 # OS metadata
 .DS_Store
+
+# Independent self-hosting: private runtime data and backups
+/data/
+/backups/
+!.env.example

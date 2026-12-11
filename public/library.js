@@ -5,11 +5,40 @@ const $ = id => document.getElementById(id);
 let language = preferredLanguage();
 let favoritesOnly = false;
 const catalog = await loadCatalog().catch(() => null);
-const loadedStories = new Map();
-if (catalog) {
-  await Promise.all(catalog.stories.map(async entry => {
-    try { loadedStories.set(entry.id, await loadStory(entry)); } catch {}
-  }));
+const coverCanvases = new Map();
+const sceneModules = new Map();
+
+function loadSceneModule(url) {
+  if (!sceneModules.has(url)) sceneModules.set(url, import(url));
+  return sceneModules.get(url);
+}
+
+function coverCanvas(entry) {
+  const key = entry.id + ':' + entry.version;
+  if (coverCanvases.has(key)) return coverCanvases.get(key);
+  const canvas = document.createElement('canvas');
+  const half = entry.cover?.renderer === 'paper-layers';
+  canvas.width = half ? 500 : 1000;
+  canvas.height = half ? 425 : 850;
+  canvas.setAttribute('aria-hidden', 'true');
+  coverCanvases.set(key, canvas);
+  const paint = async () => {
+    try {
+      if (entry.cover?.page) {
+        const mod = await loadSceneModule(entry.cover.scene);
+        if (half) canvas.getContext('2d').scale(0.5, 0.5);
+        mod.createScene(canvas, {
+          still: true,
+          story: { renderer: entry.cover.renderer, pages: [entry.cover.page] },
+        }).render({ page: 0, beat: 0, time: 3000, enteredAt: 0, actionAt: 0 });
+      } else {
+        const loaded = await loadStory(entry);
+        loaded.createScene(canvas, { still: true }).render({ page: 0, beat: 0, time: 3000, enteredAt: 0, actionAt: 0 });
+      }
+    } catch {}
+  };
+  requestAnimationFrame(() => { void paint(); });
+  return canvas;
 }
 
 function render() {
@@ -44,14 +73,7 @@ function render() {
     cover.setAttribute('aria-label', text.read + ' · ' + entry.title[language]);
     const title = document.createElement('h2');
     title.textContent = entry.title[language];
-    cover.append(title);
-    const canvas = document.createElement('canvas');
-    canvas.width = 1000;
-    canvas.height = 850;
-    canvas.setAttribute('aria-hidden', 'true');
-    cover.append(canvas);
-    const loaded = loadedStories.get(entry.id);
-    if (loaded) loaded.createScene(canvas, {still:true}).render({page:0,beat:0,time:3000,enteredAt:0,actionAt:0});
+    cover.append(title, coverCanvas(entry));
     const details = document.createElement('div');
     details.className = 'book-details';
     const meta = document.createElement('div');

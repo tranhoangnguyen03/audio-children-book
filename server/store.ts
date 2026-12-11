@@ -1,5 +1,5 @@
 import {establishedDefaults} from '../public/established.js';
-import {Problem,insist,text,validateStory,passages,VOICE} from './story';
+import {Problem,insist,text,validateStory,passages,audioHash,VOICE} from './story';
 const now=()=>new Date().toISOString();
 const id=()=>crypto.randomUUID();
 export const rows=async(env:any,sql:string,...args:any[]) => (await env.DB.prepare(sql).bind(...args).all()).results;
@@ -32,6 +32,24 @@ export async function saveVersion(env:any,input:any){
 }
 export async function audioStatus(env:any,v:any){
  const parts=await passages(v.story);const stored=new Set((await rows(env,'SELECT hash FROM narration')).map((r:any)=>r.hash));return {parts,total:parts.length,ready:parts.filter(p=>stored.has(p.hash)).length,missing:parts.filter(p=>!stored.has(p.hash))};
+}
+export async function draftReadiness(env:any,draftId:string){
+ const d=await one(env,'SELECT id FROM drafts WHERE id=?',draftId);insist(d,'Draft not found.',404);
+ const [versions,narration]=await Promise.all([rows(env,'SELECT id,story FROM versions WHERE draft_id=? ORDER BY number DESC',draftId),rows(env,'SELECT hash FROM narration')]);
+ const stored=new Set(narration.map((r:any)=>r.hash));const cache=new Map<string,string>();const result:Record<string,{ready:number;total:number;pageCount:number}>={};
+ for(const v of versions as any[]){
+  const story=JSON.parse(v.story);let ready=0,total=0;
+  for(let page=0;page<story.pages.length;page++)for(const language of ['en','vi']){
+   const delivery=story.pages[page].narrationDelivery?.[language]||'warm';
+   for(const value of story.pages[page].passages[language]){
+    total++;const key=`${language}\0${delivery}\0${value}`;let hash=cache.get(key);
+    if(!hash){hash=await audioHash(language,value,delivery);cache.set(key,hash);}
+    if(stored.has(hash))ready++;
+   }
+  }
+  result[v.id]={ready,total,pageCount:story.pages.length};
+ }
+ return result;
 }
 export async function narrate(env:any,input:any){
  const v=await getVersion(env,input.versionId);insist(['building','changes_requested'].includes(v.status),'Narration is already finalized for this version.',409);insist(env.ELEVENLABS_API_KEY,'Narration is not configured.',503);
@@ -66,6 +84,10 @@ export async function addFeedback(env:any,input:any){
 export async function approve(env:any,input:any){
  const result=await env.DB.prepare("UPDATE drafts SET published_version=?,updated_at=? WHERE id=? AND EXISTS (SELECT 1 FROM versions v WHERE v.id=? AND v.draft_id=drafts.id AND v.status='ready')").bind(input.versionId,now(),input.draftId,input.versionId).run();
  insist(result.meta.changes===1,'Complete the review for this version before adding it to the library.',409);return {publishedVersion:input.versionId,libraryPath:'/index.html'};
+}
+export async function unpublish(env:any,input:any){
+ const result=await env.DB.prepare('UPDATE drafts SET published_version=NULL,updated_at=? WHERE id=? AND published_version IS NOT NULL').bind(now(),input.draftId).run();
+ insist(result.meta.changes===1,'This story is not currently on the bookshelf.',409);return {publishedVersion:null,libraryPath:'/index.html'};
 }
 export async function storyPackage(env:any,v:any){
  const parts=await passages(v.story);const audioFiles:any={};for(const p of parts)audioFiles[`${p.language}-${p.page}-${p.beat}`]=`/api/audio/${p.hash}.mp3`;

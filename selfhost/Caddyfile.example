@@ -1,0 +1,7 @@
+# Replace books.example.com with your domain(s). Caddy terminates HTTPS.
+books.example.com {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:3000 {
+        flush_interval -1
+    }
+}

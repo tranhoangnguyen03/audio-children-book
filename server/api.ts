@@ -4,7 +4,7 @@ import {modelReady} from './model';
 import initialCatalog from '../public/catalog.json';
 import {Problem,insist} from './story';
 import {studioAction} from './studio';
-import {rows,one,getDraft,getVersion,createDraft,saveBrief,addFeedback,approve,storyPackage,audioStatus,narrate} from './store';
+import {rows,one,getDraft,getVersion,createDraft,saveBrief,addFeedback,approve,unpublish,storyPackage,audioStatus,draftReadiness,narrate} from './store';
 export const json=(value:any,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 export async function handleAPI(request:Request,env:any){
  try {
@@ -23,7 +23,7 @@ export async function handleAPI(request:Request,env:any){
   if(path[0]==='jobs'&&path[1]&&request.method==='GET')return json(await jobStatus(env,path[1]));
   if(path[0]==='catalog'){
    const published=await rows(env,'SELECT d.id,d.title,v.id AS version_id,v.story FROM drafts d JOIN versions v ON v.id=d.published_version ORDER BY d.updated_at DESC');
-   return json({...initialCatalog,stories:[...initialCatalog.stories,...published.map((d:any)=>{const s=JSON.parse(d.story);return {id:d.id,status:'published',version:d.version_id,title:s.title,description:s.description,pageCount:s.pages.length,languages:['en','vi'],package:`/api/stories/${d.id}`};})]});
+   return json({...initialCatalog,stories:[...initialCatalog.stories,...published.map((d:any)=>{const s=JSON.parse(d.story);return {id:d.id,status:'published',version:d.version_id,title:s.title,description:s.description,pageCount:s.pages.length,languages:['en','vi'],package:`/api/stories/${d.id}`,cover:{renderer:s.renderer,scene:s.renderer==='little-red'?'/stories/little-red/scene.js':'/paper-layers.js',page:s.pages[0]?{art:s.pages[0].art}:null}};})]});
   }
   if(path[0]==='stories'&&path[1]){const d=await one(env,'SELECT published_version FROM drafts WHERE id=?',path[1]);insist(d?.published_version,'Approved story not found.',404);return json(await storyPackage(env,await getVersion(env,d.published_version)));}
   if(path[0]==='versions'&&path[1]){const v=await getVersion(env,path[1]);if(path[2]==='readiness'){const a=await audioStatus(env,v);return json({ready:a.ready,total:a.total,pageCount:v.story.pages.length});}return json(path[2]==='story'?await storyPackage(env,v):{...v,audio:await audioStatus(env,v)});}
@@ -42,7 +42,7 @@ export async function handleAPI(request:Request,env:any){
   }
   if(path[0]==='drafts'){
    if(!path[1]){if(request.method==='POST'){const input:any=await request.json();insist(input.kind!=='original','Custom stories are coming later. Choose an established story.');return json(await createDraft(env,input),201);}return json(await rows(env,'SELECT id,title,brief_revision,latest_version,published_version,created_at,updated_at FROM drafts ORDER BY updated_at DESC'));}
-   if(request.method==='GET')return json(path[2]==='jobs'?await latestJob(env,path[1]):await getDraft(env,path[1]));
+   if(request.method==='GET')return json(path[2]==='jobs'?await latestJob(env,path[1]):path[2]==='readiness'?await draftReadiness(env,path[1]):await getDraft(env,path[1]));
    const input:any=await request.json();input.draftId=path[1];
    if(path[2]==='retry-edit')return json(await retryEdit(env,input),202);
    if(path[2]==='jobs')return json(await enqueueJob(env,input),202);
@@ -64,6 +64,7 @@ export async function handleAPI(request:Request,env:any){
     return json({versionId:v.id,status:'ready'});
    }
    if(path[2]==='approve'){insist(request.headers.get('X-Parent-Review')==='approve-version','Review this version in the parent workspace.',403);return json(await approve(env,input));}
+   if(path[2]==='unpublish'){insist(request.headers.get('X-Parent-Review')==='unpublish-version','Remove this version from the parent workspace.',403);return json(await unpublish(env,input));}
   }
   return json({error:'Not found'},404);
  }catch(error){return json({error:error instanceof Problem?error.message:'The request failed. Please try again.'},error instanceof Problem?error.status:500);}

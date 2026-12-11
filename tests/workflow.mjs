@@ -12,11 +12,11 @@ const db=new DatabaseSync(':memory:');for(const file of readdirSync('drizzle').f
 const prepare=sql=>{let params=[];return {bind(...p){params=p;return this;},async first(){return db.prepare(sql).get(...params)||null;},async all(){return {results:db.prepare(sql).all(...params)};},async run(){return {meta:db.prepare(sql).run(...params)};}};};
 const env={DB:{prepare,async batch(ops){db.exec('BEGIN');try{const result=[];for(const op of ops)result.push(await op.run());db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}}}};
 async function call(name,args={},fail=false){const r=await handleMCP(new Request('https://test/mcp',{method:'POST',body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})}),env);const b=(await r.json()).result;if(fail){assert.equal(b.isError,true);return b;}assert.ok(!b.isError,b.content?.[0]?.text);return JSON.parse(b.content[0].text);}
-async function api(path,method='GET',body){const r=await handleAPI(new Request('https://test/api/'+path,{method,headers:{'Content-Type':'application/json','Origin':'https://test','X-Parent-Review':path.endsWith('/review')?'complete-review':'approve-version'},body:body?JSON.stringify(body):undefined}),env);return {status:r.status,data:await r.json()};}
+async function api(path,method='GET',body){const r=await handleAPI(new Request('https://test/api/'+path,{method,headers:{'Content-Type':'application/json','Origin':'https://test','X-Parent-Review':path.endsWith('/review')?'complete-review':path.endsWith('/unpublish')?'unpublish-version':'approve-version'},body:body?JSON.stringify(body):undefined}),env);return {status:r.status,data:await r.json()};}
 const d=await call('create_story_draft',{title:'Test story',idea:'A fox finds a firefly.'});
 const args={draftId:d.id,briefRevision:1,baseVersionId:null,story,notes:'First version'};
 const v1=await call('save_story_version',args);
-assert.equal((await api('catalog')).data.stories.length,1,'Draft leaked to shelf');
+assert.equal((await api('catalog')).data.stories.length,0,'Draft leaked to shelf');
 assert.equal((await api(`drafts/${d.id}/approve`,'POST',{versionId:v1.versionId})).status,409,'Unreviewed version approved');
 assert.equal((await api(`drafts/${d.id}/review`,'POST',{versionId:v1.versionId,checks:{plot:true,translation:true,visuals:true,interaction:true,narration:true}})).status,409,'Missing audio passed parent review');
 await call('record_story_review',{versionId:v1.versionId,summary:'test',checks:{}},true);
@@ -26,7 +26,7 @@ for(const p of await passages(story))db.prepare('INSERT OR IGNORE INTO narration
 const review={summary:'Workflow test evidence',checks:{plot:'checked',translation:'checked',visuals:'checked',interaction:'checked',narration:'checked'}};
 await call('record_story_review',{versionId:v1.versionId,...review});
 assert.equal((await api(`drafts/${d.id}/approve`,'POST',{versionId:v1.versionId})).status,200);
-assert.equal((await api('catalog')).data.stories.length,2);
+assert.equal((await api('catalog')).data.stories.length,1);
 const v2=await call('save_story_version',{...args,baseVersionId:v1.versionId,notes:'Second version'});
 assert.equal((await api('stories/'+d.id)).data.version,v1.versionId,'Unapproved revision replaced publication');
 await call('record_story_review',{versionId:v2.versionId,...review});
@@ -40,6 +40,11 @@ assert.equal((await api(`drafts/${d.id}/approve`,'POST',{versionId:v3.versionId}
 assert.equal((await api(`drafts/${d.id}/approve`,'POST',{versionId:v1.versionId})).status,200,'Older reviewed version should be publishable');
 assert.equal((await call('get_story_draft',{draftId:d.id})).latest_version,v3.versionId,'Publishing changed latest draft');
 assert.equal((await api('stories/'+d.id)).data.version,v1.versionId);
+const bulkReadiness=await api(`drafts/${d.id}/readiness`);
+assert.equal(bulkReadiness.status,200);
+assert.deepEqual(bulkReadiness.data[v1.versionId],(await api(`versions/${v1.versionId}/readiness`)).data);
+assert.equal(Object.keys(bulkReadiness.data).length,3);
+assert.equal((await api('drafts/missing-draft-id/readiness')).status,404);
 const d2=await call('create_story_draft',{title:'Parent review',idea:'Test parent review separately from publishing.'});
 const vp=await call('save_story_version',{...args,draftId:d2.id});
 const parentChecks={plot:true,translation:true,visuals:true,interaction:true,narration:true};
@@ -51,6 +56,15 @@ assert.equal(reviewed.versions[0].review.reviewer,'parent');
 assert.equal((await api(`drafts/${d.id}/approve`,'POST',{versionId:vp.versionId})).status,409,'Cross-story publication allowed');
 assert.equal(reviewed.published_version,null,'Review published without explicit approval');
 assert.equal((await api(`drafts/${d2.id}/approve`,'POST',{versionId:vp.versionId})).status,200);
+assert.equal((await handleAPI(new Request(`https://test/api/drafts/${d2.id}/unpublish`,{method:'POST',headers:{'Content-Type':'application/json','Origin':'https://test'},body:JSON.stringify({versionId:vp.versionId})}),env)).status,403,'Unpublish allowed without workspace header');
+assert.equal((await api(`drafts/${d2.id}/unpublish`,'POST',{versionId:vp.versionId})).status,200);
+assert.ok(!(await api('catalog')).data.stories.some(s=>s.id===d2.id),'Unpublished story remained on shelf');
+assert.equal((await api('stories/'+d2.id)).status,404,'Unpublished story package still served');
+const unpublishedDraft=await call('get_story_draft',{draftId:d2.id});
+assert.equal(unpublishedDraft.published_version,null);assert.equal(unpublishedDraft.versions.length,1,'Unpublish removed saved version');
+assert.equal((await api(`drafts/${d2.id}/unpublish`,'POST',{versionId:vp.versionId})).status,409,'Repeated unpublish succeeded');
+assert.equal((await api(`drafts/${d2.id}/approve`,'POST',{versionId:vp.versionId})).status,200,'Re-publish after unpublish failed');
+assert.ok((await api('catalog')).data.stories.some(s=>s.id===d2.id),'Re-published story missing from shelf');
 const ws=await call('create_story_draft',{title:'Interactive studio test',idea:'A kite is repaired.'});
 const workshop=(kind,stage,content,rev=1)=>api(`drafts/${ws.id}/workshop`,'POST',{kind,stage,briefRevision:rev,page:0,content});
 assert.equal((await workshop('accept','story',{})).status,400,'Empty storyboard accepted');
