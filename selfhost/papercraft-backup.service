@@ -1,0 +1,17 @@
+[Unit]
+Description=Papercraft Studio nightly Cloudflare R2 backup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=papercraft
+WorkingDirectory=/opt/papercraft
+EnvironmentFile=/etc/papercraft/selfhost.env
+ExecStart=/usr/bin/node /opt/papercraft/selfhost/r2-backup.mjs backup
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/opt/papercraft

@@ -83,6 +83,16 @@ Set `STUDIO_EXPORT_SITE_TOKEN` privately in the environment from the supported S
 
 Before updating: finish jobs, stop the worker, export a backup, stop the app, then update code. Run `npm ci`, `npm ci --prefix runner`, and `npm run selfhost:build`; start app then worker. SQL migrations run once at app startup inside transactions. If an update fails, use the previous code with a separately restored pre-update archive; do not assume reversing a SQL migration is safe.
 
+## Automated Cloudflare R2 backups
+
+Set `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, and `R2_SECRET_ACCESS_KEY` (plus optional `R2_RETENTION_COUNT=30`) in `.env` and run `npm run backup` (or `node --env-file=.env selfhost/r2-backup.mjs backup`). Each run takes a consistent SQLite snapshot with `VACUUM INTO`, gzips and uploads it under `snapshots/`, uploads only new `audio/<hash>.mp3` files under `audio/`, updates `latest.json`, and prunes snapshots past retention.
+
+Example systemd units are provided in `selfhost/papercraft-backup.service` and `selfhost/papercraft-backup.timer`. To restore into a **new, nonexistent directory**:
+
+```sh
+node --env-file=.env selfhost/r2-backup.mjs restore ./restored-from-r2
+```
+
 Disk-full/provider/network errors require fixing the underlying problem and retrying unfinished work. Completed job outputs and recordings are reused. Exactly-once provider billing across a crash is not guaranteed. Keep an off-host copy of backups; the source repository is not a data backup.
 
 ## Verification scope

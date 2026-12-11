@@ -16,8 +16,10 @@
     "selfhost:worker": "node --env-file=.env runner/worker.mjs",
     "selfhost:export": "node --env-file=.env selfhost/archive.mjs export",
     "selfhost:import": "node --env-file=.env selfhost/archive.mjs import",
+    "backup": "node --env-file=.env selfhost/r2-backup.mjs backup",
+    "selfhost:backup": "node --env-file=.env selfhost/r2-backup.mjs backup",
     "test": "node tests/batches.mjs && node tests/workflow.mjs",
-    "test:selfhost": "node tests/selfhost.mjs"
+    "test:selfhost": "node tests/selfhost.mjs && node tests/backup.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.19.19",
