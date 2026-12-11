@@ -12,25 +12,5 @@
       "voiceId": "EXAVITQu4vr4xnSDxMaL"
     }
   },
-  "stories": [
-    {
-      "id": "little-red",
-      "status": "published",
-      "version": 2,
-      "title": {
-        "en": "Little Red Riding Hood",
-        "vi": "Cô bé quàng khăn đỏ"
-      },
-      "description": {
-        "en": "A basket, a winding path, and a wolf with a wicked plan.",
-        "vi": "Một giỏ quà, con đường rừng và âm mưu của sói."
-      },
-      "pageCount": 7,
-      "languages": [
-        "en",
-        "vi"
-      ],
-      "package": "./stories/little-red/story.json"
-    }
-  ]
+  "stories": []
 }

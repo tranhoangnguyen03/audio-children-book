@@ -4,7 +4,7 @@ import {modelReady} from './model';
 import initialCatalog from '../public/catalog.json';
 import {Problem,insist} from './story';
 import {studioAction} from './studio';
-import {rows,one,getDraft,getVersion,createDraft,saveBrief,addFeedback,approve,storyPackage,audioStatus,narrate} from './store';
+import {rows,one,getDraft,getVersion,createDraft,saveBrief,addFeedback,approve,unpublish,storyPackage,audioStatus,narrate} from './store';
 export const json=(value:any,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 export async function handleAPI(request:Request,env:any){
  try {
@@ -64,6 +64,7 @@ export async function handleAPI(request:Request,env:any){
     return json({versionId:v.id,status:'ready'});
    }
    if(path[2]==='approve'){insist(request.headers.get('X-Parent-Review')==='approve-version','Review this version in the parent workspace.',403);return json(await approve(env,input));}
+   if(path[2]==='unpublish'){insist(request.headers.get('X-Parent-Review')==='unpublish-version','Remove this version from the parent workspace.',403);return json(await unpublish(env,input));}
   }
   return json({error:'Not found'},404);
  }catch(error){return json({error:error instanceof Problem?error.message:'The request failed. Please try again.'},error instanceof Problem?error.status:500);}

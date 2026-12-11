@@ -67,6 +67,10 @@ export async function approve(env:any,input:any){
  const result=await env.DB.prepare("UPDATE drafts SET published_version=?,updated_at=? WHERE id=? AND EXISTS (SELECT 1 FROM versions v WHERE v.id=? AND v.draft_id=drafts.id AND v.status='ready')").bind(input.versionId,now(),input.draftId,input.versionId).run();
  insist(result.meta.changes===1,'Complete the review for this version before adding it to the library.',409);return {publishedVersion:input.versionId,libraryPath:'/index.html'};
 }
+export async function unpublish(env:any,input:any){
+ const result=await env.DB.prepare('UPDATE drafts SET published_version=NULL,updated_at=? WHERE id=? AND published_version IS NOT NULL').bind(now(),input.draftId).run();
+ insist(result.meta.changes===1,'This story is not currently on the bookshelf.',409);return {publishedVersion:null,libraryPath:'/index.html'};
+}
 export async function storyPackage(env:any,v:any){
  const parts=await passages(v.story);const audioFiles:any={};for(const p of parts)audioFiles[`${p.language}-${p.page}-${p.beat}`]=`/api/audio/${p.hash}.mp3`;
  return {...v.story,id:v.draft_id,version:v.id,versionNumber:v.number,scene:v.story.renderer==='little-red'?'/stories/little-red/scene.js':'/paper-layers.js',audio:'/',audioFiles};
