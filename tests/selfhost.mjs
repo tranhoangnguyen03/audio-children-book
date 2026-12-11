@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {createServer} from 'node:net';
+import {request as httpRequest} from 'node:http';
 import {once} from 'node:events';
 import {openStore,root} from '../selfhost/storage.mjs';
 import {exportLocal,exportRemote,importArchive} from '../selfhost/archive.mjs';
@@ -14,7 +15,7 @@ const temp=mkdtempSync(join(tmpdir(),'papercraft-selfhost-')),data=join(temp,'da
 const probe=createServer().listen(0,'127.0.0.1');await once(probe,'listening');const port=probe.address().port;await new Promise(r=>probe.close(r));
 const origin='http://127.0.0.1:'+port,password='fixture-password-not-a-secret',key='fixture-worker-key-not-a-secret';
 const auth='Bearer '+password;
-const env={...process.env,STUDIO_DATA_DIR:data,STUDIO_PASSWORD:password,STUDIO_WORKER_KEY:key,STUDIO_ORIGIN:origin,STUDIO_SITE_URL:origin,STUDIO_SITE_TOKEN:'',PORT:String(port),HOST:'127.0.0.1',STUDIO_API_BASE:'https://fixture.invalid/v1',STUDIO_API_KEY:'fixture-only',STUDIO_MODEL:'fixture',ELEVENLABS_API_KEY:'',FIXTURE_CALLS:join(temp,'calls')};
+const env={...process.env,STUDIO_DATA_DIR:data,STUDIO_PASSWORD:password,STUDIO_WORKER_KEY:key,STUDIO_ORIGIN:origin+',https://studio-alt.example',STUDIO_SITE_URL:origin,STUDIO_SITE_TOKEN:'',PORT:String(port),HOST:'127.0.0.1',STUDIO_API_BASE:'https://fixture.invalid/v1',STUDIO_API_KEY:'fixture-only',STUDIO_MODEL:'fixture',ELEVENLABS_API_KEY:'',FIXTURE_CALLS:join(temp,'calls')};
 let server,worker,logs='';
 const launch=(args,extra={})=>{const child=spawn(process.execPath,args,{cwd:root,env:{...env,...extra},stdio:['ignore','pipe','pipe']});child.stdout.on('data',b=>logs+=b);child.stderr.on('data',b=>logs+=b);return child;};
 async function stop(child){if(!child||child.exitCode!==null)return;const exited=once(child,'exit');child.kill('SIGTERM');await exited;}
@@ -31,6 +32,12 @@ try{
  assert.equal(goodLogin.status,303);const cookie=goodLogin.headers.get('set-cookie')?.split(';')[0];assert.ok(cookie?.startsWith('papercraft_session='));
  assert.equal((await fetch(origin+'/studio.html',{headers:{Cookie:cookie}})).status,200);
  assert.equal((await fetch(origin+'/studio.html',{headers:{Authorization:auth}})).status,200);
+ const sendHost=(method,path,headers,body='')=>new Promise((resolve,reject)=>{const r=httpRequest({hostname:'127.0.0.1',port,method,path,headers},res=>{res.resume();res.on('end',()=>resolve({status:res.statusCode,headers:res.headers}));});r.on('error',reject);r.end(body);});
+ assert.equal((await sendHost('GET','/studio.html',{Host:'unknown.invalid'})).status,400);
+ assert.equal((await sendHost('GET','/studio.html',{Host:'studio-alt.example'})).status,401);
+ assert.equal((await sendHost('POST','/login',{Host:'studio-alt.example',Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},new URLSearchParams({password,next:'/studio.html'}).toString())).status,403);
+ const altLogin=await sendHost('POST','/login',{Host:'studio-alt.example',Origin:'https://studio-alt.example','Content-Type':'application/x-www-form-urlencoded'},new URLSearchParams({password,next:'/studio.html'}).toString());
+ assert.equal(altLogin.status,303);assert.ok(altLogin.headers['set-cookie']?.some(c=>c.includes('; Secure')));
  const forbidden=await fetch(origin+'/api/drafts',{method:'POST',headers:{Authorization:auth,'Content-Type':'application/json',Origin:'https://wrong.invalid'},body:'{}'});assert.equal(forbidden.status,403);
  const draft=await api('drafts',{kind:'traditional',title:'Self-host fixture',idea:'Existing sample used only for portability checks.'});
  const saved=await mcp('save_story_version',{draftId:draft.id,briefRevision:1,baseVersionId:null,story,notes:'Local fixture, unpublished'});

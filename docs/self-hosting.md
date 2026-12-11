@@ -19,7 +19,7 @@ Copy `.env.example` to `.env` and keep it private (on Unix: `chmod 600 .env`). N
 
 | Setting | Purpose |
 | --- | --- |
-| STUDIO_ORIGIN | Exact browser origin, without a path; default http://127.0.0.1:3000 |
+| STUDIO_ORIGIN | Exact browser origin (or comma-separated list of origins), without a path; default http://127.0.0.1:3000 |
 | HOST / PORT | Listening address and port; default 127.0.0.1 / 3000 |
 | STUDIO_DATA_DIR | Persistent database/audio directory; resolve relative paths from the working directory |
 | STUDIO_PASSWORD | Shared family password (password-only browser sign-in) |

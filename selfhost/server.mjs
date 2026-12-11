@@ -10,9 +10,12 @@ import {handleMCP} from '../dist/selfhost/mcp.mjs';
 const password=process.env.STUDIO_PASSWORD,workerKey=process.env.STUDIO_WORKER_KEY;
 if(!password||!workerKey||workerKey.length<24)throw Error('Set STUDIO_PASSWORD and STUDIO_WORKER_KEY (24+ characters).');
 const sessionToken=createHmac('sha256',workerKey).update('papercraft-session:'+password).digest('base64url');
-const origin=new URL(process.env.STUDIO_ORIGIN||'http://127.0.0.1:3000');
-if(!['http:','https:'].includes(origin.protocol)||origin.pathname!=='/'||origin.username||origin.password)throw Error('STUDIO_ORIGIN must be a plain HTTP(S) origin.');
-if(origin.protocol==='http:'&&!['localhost','127.0.0.1','[::1]'].includes(origin.hostname))throw Error('Non-local hosting requires an HTTPS origin and a TLS reverse proxy.');
+const origins=(process.env.STUDIO_ORIGIN||'http://127.0.0.1:3000').split(',').map(s=>s.trim()).filter(Boolean).map(s=>new URL(s));
+if(!origins.length)throw Error('STUDIO_ORIGIN must be a plain HTTP(S) origin.');
+for(const o of origins){
+ if(!['http:','https:'].includes(o.protocol)||o.pathname!=='/'||o.username||o.password)throw Error('STUDIO_ORIGIN must be a plain HTTP(S) origin.');
+ if(o.protocol==='http:'&&!['localhost','127.0.0.1','[::1]'].includes(o.hostname))throw Error('Non-local hosting requires an HTTPS origin and a TLS reverse proxy.');
+}
 const store=openStore(process.env.STUDIO_DATA_DIR||resolve(root,'data'));
 const env={...process.env,...store,STUDIO_BACKGROUND_JOBS:'true'};
 const equal=(a,b)=>{const x=Buffer.from(a||''),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);};
@@ -24,7 +27,12 @@ const publicRoot=resolve(root,'public');
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.mp3':'audio/mpeg','.png':'image/png','.svg':'image/svg+xml'};
 const server=createServer(async(req,res)=>{
  try{
-  const url=new URL(req.url,origin);if(url.origin!==origin.origin){res.writeHead(400).end();return;}
+  const host=(req.headers.host||'').toLowerCase();
+  const rawPath=typeof req.url==='string'?req.url.split('?')[0]:'';
+  const isWorkerReq=rawPath.startsWith('/api/worker/');
+  const reqOrigin=origins.find(o=>o.host.toLowerCase()===host)||(origins.length===1||isWorkerReq?origins[0]:null);
+  if(!reqOrigin){res.writeHead(400).end();return;}
+  const url=new URL(req.url,reqOrigin);if(url.origin!==reqOrigin.origin){res.writeHead(400).end();return;}
   const session=cookieValue(req.headers.cookie,'papercraft_session');
   if(url.pathname==='/login'){
    const next=safeNext(url.searchParams.get('next'));
@@ -33,11 +41,11 @@ const server=createServer(async(req,res)=>{
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}).end(loginPage(next));return;
    }
    if(req.method==='POST'){
-    if(req.headers.origin&&req.headers.origin!==origin.origin){res.writeHead(403).end();return;}
+    if(req.headers.origin&&req.headers.origin!==reqOrigin.origin){res.writeHead(403).end();return;}
     const form=new URLSearchParams(await new Response(Readable.toWeb(req)).text());
     const target=safeNext(form.get('next'));
     if(!equal(form.get('password')||'',password)){res.writeHead(401,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}).end(loginPage(target,'Incorrect password.'));return;}
-    const secure=origin.protocol==='https:'?'; Secure':'';
+    const secure=reqOrigin.protocol==='https:'?'; Secure':'';
     res.writeHead(303,{Location:target,'Set-Cookie':`papercraft_session=${sessionToken}; HttpOnly; SameSite=Lax; Path=/${secure}`,'Cache-Control':'no-store'}).end();return;
    }
   }
@@ -55,7 +63,7 @@ const server=createServer(async(req,res)=>{
    const init={method:req.method,headers:req.headers};if(!['GET','HEAD'].includes(req.method)){init.body=Readable.toWeb(req);init.duplex='half';}
    const request=new Request(url,init);
    if(url.pathname==='/mcp'||url.pathname==='/api/studio'){
-    if(req.method!=='POST'||!request.headers.get('Content-Type')?.includes('application/json')||(request.headers.has('Origin')&&request.headers.get('Origin')!==origin.origin))response=new Response('JSON POST required',{status:403});
+    if(req.method!=='POST'||!request.headers.get('Content-Type')?.includes('application/json')||(request.headers.has('Origin')&&request.headers.get('Origin')!==reqOrigin.origin))response=new Response('JSON POST required',{status:403});
     else response=await handleMCP(request,env);
    }else response=await handleAPI(request,env);
   }else{
@@ -67,5 +75,5 @@ const server=createServer(async(req,res)=>{
   if(response.body&&req.method!=='HEAD')await pipeline(Readable.fromWeb(response.body),res);else res.end();
  }catch(error){console.error('selfhost.request',error.message);if(!res.headersSent)res.writeHead(500);res.end();}
 });
-server.listen(Number(process.env.PORT||3000),process.env.HOST||'127.0.0.1',()=>console.log('Papercraft Studio listening at '+origin.origin));
+server.listen(Number(process.env.PORT||3000),process.env.HOST||'127.0.0.1',()=>console.log('Papercraft Studio listening for '+origins.map(o=>o.origin).join(', ')));
 for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{server.close(()=>{store.close();process.exit(0);});setTimeout(()=>process.exit(1),10000).unref();});

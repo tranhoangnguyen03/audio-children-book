@@ -1,4 +1,6 @@
-# Replace books.example.com with your own DNS name. Caddy terminates HTTPS.
+# Replace books.example.com with your domain(s). Caddy terminates HTTPS.
 books.example.com {
-    reverse_proxy 127.0.0.1:3000
+    reverse_proxy 127.0.0.1:3000 {
+        flush_interval -1
+    }
 }
