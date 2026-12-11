@@ -6,7 +6,9 @@ import {paperFormat} from './runtime-prompts';
 import {batchPlan} from '../public/batches.js';
 
 const facets=['text','visuals','animation','voice'];
-const motionKeys=['x','y','pivotX','pivotY','delay','sway','fromBeat','toBeat','fromTime','toTime','motion'];
+const placementKeys=['x','y','pivotX','pivotY'];
+const timingKeys=['delay','sway','fromBeat','toBeat','fromTime','toTime','motion'];
+const motionKeys=[...placementKeys,...timingKeys];
 const plannerPrompt=`You are the parent’s story edit planner. Return JSON only:
 {summary:string,question?:string,tasks:[{page:number,facets:("text"|"visuals"|"animation"|"voice")[],instruction:string,dependsOn:number[]}]}
 Page numbers are absolute, 1-based. One task per affected page. Take the smallest sufficient action to fulfil the comment; never use the review batch as edit scope. The viewed page is a hint, not a restriction. Resolve named scenes against the whole book. A clear request proceeds; ask one specific question only if a meaningful choice is unresolved. If asking, return tasks:[] and make no changes.
@@ -16,7 +18,7 @@ const executorPrompt=`You execute ONE bounded story-edit task. Return JSON only:
 {summary:string,content?:{title?:{en:string,vi:string},passages?:{en:string[],vi:string[]},actions?:{en:string[],vi:string[]}},scene?:{start:string,action:string,target:string,trigger:string,result:string},voice?:{en?:"warm"|"calm"|"cheerful",vi?:"warm"|"calm"|"cheerful"},background?:string,operations?:[
 {op:"remove",id:string} | {op:"replace",id:string,layer:LAYER} | {op:"insert",after:string|null,layer:LAYER} | {op:"set",id:string,values:object,unset?:string[]}
 ]}
-Return ONLY changes needed for the task; never repeat the page or unchanged layers. Layer ids must be unique. insert.after=null inserts at the beginning; otherwise names an existing layer. replace keeps the same id. set changes only supplied properties. Animation-only tasks may set/unset timing and transform properties only, not redraw paths or insert/remove characters. Visual tasks may edit geometry and layer presence but must preserve timing unless animation is also assigned. Content requires the text facet, voice requires the voice facet, scene requires text/visuals/animation. Keep the passage count unchanged and preserve exact locked quotes. Do not alter other pages. Relevant dependency outputs are supplied. An unchanged result can use operations:[] with an honest summary. Keep parts connected and actions visible to a child.`;
+Return ONLY changes needed for the task; never repeat the page or unchanged layers. Layer ids must be unique. insert.after=null inserts at the beginning; otherwise names an existing layer. replace keeps the same id. set changes only supplied properties. Animation-only tasks may set/unset timing and transform properties only, not redraw paths or insert/remove characters. Visual tasks may edit paths, x, y, pivotX, pivotY, background and layer presence, but must preserve timing/animation fields (delay, sway, fromBeat, toBeat, fromTime, toTime, motion) unless animation is also assigned. Content requires the text facet, voice requires the voice facet, scene requires text/visuals/animation. Keep the passage count unchanged and preserve exact locked quotes. Do not alter other pages. Relevant dependency outputs are supplied. An unchanged result can use operations:[] with an honest summary. Keep parts connected and actions visible to a child.`;
 export function validateEditPlan(raw:any,total:number,allowedFacets=facets){
  const summary=typeof raw.summary==='string'&&raw.summary.trim()?raw.summary.trim().slice(0,1800):'Updating the requested story pages.',question=raw.question?text(raw.question,'Question',1000):null;
  insist(Array.isArray(raw.tasks)&&raw.tasks.length<=total,'Invalid edit tasks.');
@@ -47,8 +49,16 @@ export function applyEdit(page:any,task:any,patch:any){
   if(op.op==='insert'){insist(has('visuals'),'Adding a layer needs a visual edit.');insist(op.layer?.id&&!layers.some((l:any)=>l.id===op.layer.id),'New layer needs a unique id.');const at=op.after===null?-1:layers.findIndex((l:any)=>l.id===op.after);insist(op.after===null||at>=0,'Insertion target does not exist.');layers.splice(at+1,0,op.layer);}
   else{insist(index>=0,'Edited layer does not exist.');
    if(op.op==='remove'){insist(has('visuals'),'Removing a layer needs a visual edit.');layers.splice(index,1);}
-   else if(op.op==='replace'){insist(has('visuals')&&op.layer?.id===op.id,'Replacement must keep the layer id.');if(!has('animation'))for(const k of motionKeys)insist(JSON.stringify(op.layer[k])===JSON.stringify(layers[index][k]),'Animation was outside the edit plan.');layers[index]=op.layer;}
-   else if(op.op==='set'){const keys=[...Object.keys(op.values||{}),...(op.unset||[])];const allowed=[...(has('animation')?motionKeys:[]),...(has('visuals')?['paths']:[])];insist(keys.every(k=>allowed.includes(k)),'Layer property was outside the edit plan.');Object.assign(layers[index],op.values);for(const k of op.unset||[])delete layers[index][k];}
+   else if(op.op==='replace'){insist(has('visuals')&&op.layer?.id===op.id,'Replacement must keep the layer id.');if(!has('animation'))for(const k of timingKeys)insist(JSON.stringify(op.layer[k])===JSON.stringify(layers[index][k]),'Animation was outside the edit plan.');layers[index]=op.layer;}
+   else if(op.op==='set'){
+    const allowed=[...(has('animation')?motionKeys:[]),...(has('visuals')?['paths',...placementKeys]:[])];
+    const changedValues=Object.entries(op.values||{}).filter(([k,v])=>!(k==='id'&&v===op.id)&&(Object.hasOwn(layers[index],k)||v!==undefined)&&!(Object.hasOwn(layers[index],k)&&JSON.stringify(v)===JSON.stringify(layers[index][k]))).map(([k])=>k);
+    const changedUnset=(op.unset||[]).filter((k:string)=>Object.hasOwn(layers[index],k));
+    const bad=[...changedValues,...changedUnset].filter(k=>!allowed.includes(k));
+    if(bad.length){console.warn('studio.edit.rejected',JSON.stringify({op:op.op,id:op.id,facets:task.facets,bad}));insist(false,`Layer property was outside the edit plan (${op.id}: ${bad.join(', ')}).`);}
+    for(const [k,v]of Object.entries(op.values||{}))if(k!=='id'&&allowed.includes(k))layers[index][k]=v;
+    for(const k of op.unset||[])if(allowed.includes(k))delete layers[index][k];
+   }
    else insist(false,'Unknown layer operation.');
   }
  }

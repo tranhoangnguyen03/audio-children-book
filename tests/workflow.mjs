@@ -329,6 +329,13 @@ try{
 
 assert.throws(()=>applyEdit(editPages[0],{facets:['animation']},{summary:'Bad rewrite',content:{title:{en:'New',vi:'Mới'}}}),/outside/);
 assert.throws(()=>applyEdit(editPages[0],{facets:['animation']},{summary:'Bad geometry',operations:[{op:'set',id:editPages[0].art.layers[0].id||'studio-layer-0',values:{paths:[]}}]}),/outside/);
+const sampleVisualPage=structuredClone(editPages[0]);sampleVisualPage.art.layers[0]={...sampleVisualPage.art.layers[0],id:'layer-0',toBeat:1,pivotX:10,pivotY:20,motion:[{t:0,rotate:0},{t:1,rotate:4}]};
+const visualSetOk=applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Move and tweak paths while echoing unchanged toBeat',operations:[{op:'set',id:'layer-0',values:{id:'layer-0',toBeat:1,x:15,y:-8,pivotX:30,pivotY:40,paths:sampleVisualPage.art.layers[0].paths},unset:['delay']}]});
+assert.equal(visualSetOk.page.art.layers[0].x,15);assert.equal(visualSetOk.page.art.layers[0].pivotX,30);assert.equal(visualSetOk.page.art.layers[0].toBeat,1);
+const visualReplaceOk=applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Replace paths and pivot keeping timing intact',operations:[{op:'replace',id:'layer-0',layer:{...sampleVisualPage.art.layers[0],pivotX:55,pivotY:65}}]});
+assert.equal(visualReplaceOk.page.art.layers[0].pivotX,55);
+assert.throws(()=>applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Bad timing change',operations:[{op:'set',id:'layer-0',values:{motion:[{t:0,rotate:0},{t:1,rotate:9}]}}]}),/outside.*motion/);
+assert.throws(()=>applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Bad beat change',operations:[{op:'set',id:'layer-0',values:{fromBeat:0}}]}),/outside.*fromBeat/);
 assert.throws(()=>validateEditPlan({summary:'Cycle',tasks:[{page:1,facets:['visuals'],instruction:'Edit',dependsOn:[2]},{page:2,facets:['visuals'],instruction:'Edit',dependsOn:[1]}]},2),/cycle/);
 const voiced=applyEdit(editPages[0],{facets:['voice']},{summary:'Calmer Vietnamese delivery.',voice:{vi:'calm'}}).page;
 const oldClips=await passages({...story,pages:[editPages[0]]}),newClips=await passages({...story,pages:[voiced]});
