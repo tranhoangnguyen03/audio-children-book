@@ -27,7 +27,7 @@ In a second terminal in the same checkout:
 npm run selfhost:worker
 ```
 
-Open http://127.0.0.1:3000/studio.html and sign in as `studio` with `STUDIO_PASSWORD`. The database and audio directory are created automatically. Keep **both processes** running; a browser is not needed for jobs to finish. Stop them with Ctrl+C. Restarting retains saved work; interrupted provider requests can still incur duplicate work.
+Open http://127.0.0.1:3000/studio.html and sign in with `STUDIO_PASSWORD`. The database and audio directory are created automatically. Keep **both processes** running; a browser is not needed for jobs to finish. Stop them with Ctrl+C. Restarting retains saved work; interrupted provider requests can still incur duplicate work.
 
 Read [the self-hosting guide](docs/self-hosting.md) for Linux services, private remote access, backups, import from Sites, upgrades and limits. This is a single-family instance, not a multi-tenant service.
 

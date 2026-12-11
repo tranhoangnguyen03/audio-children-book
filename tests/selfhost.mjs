@@ -13,7 +13,7 @@ import {passages} from '../dist/selfhost/story.mjs';
 const temp=mkdtempSync(join(tmpdir(),'papercraft-selfhost-')),data=join(temp,'data');
 const probe=createServer().listen(0,'127.0.0.1');await once(probe,'listening');const port=probe.address().port;await new Promise(r=>probe.close(r));
 const origin='http://127.0.0.1:'+port,password='fixture-password-not-a-secret',key='fixture-worker-key-not-a-secret';
-const auth='Basic '+Buffer.from('studio:'+password).toString('base64');
+const auth='Bearer '+password;
 const env={...process.env,STUDIO_DATA_DIR:data,STUDIO_PASSWORD:password,STUDIO_WORKER_KEY:key,STUDIO_ORIGIN:origin,STUDIO_SITE_URL:origin,STUDIO_SITE_TOKEN:'',PORT:String(port),HOST:'127.0.0.1',STUDIO_API_BASE:'https://fixture.invalid/v1',STUDIO_API_KEY:'fixture-only',STUDIO_MODEL:'fixture',ELEVENLABS_API_KEY:'',FIXTURE_CALLS:join(temp,'calls')};
 let server,worker,logs='';
 const launch=(args,extra={})=>{const child=spawn(process.execPath,args,{cwd:root,env:{...env,...extra},stdio:['ignore','pipe','pipe']});child.stdout.on('data',b=>logs+=b);child.stderr.on('data',b=>logs+=b);return child;};
@@ -23,7 +23,13 @@ async function start(directory=data){server=launch(['--import','./tests/selfhost
 async function api(path,body,headers={}){const response=await fetch(origin+'/api/'+path,{method:body?'POST':'GET',headers:{Authorization:auth,Origin:origin,'Content-Type':'application/json',...headers},...(body?{body:JSON.stringify(body)}:{})});const value=await response.json();assert.ok(response.ok,JSON.stringify(value));return value;}
 async function mcp(name,args){const response=await fetch(origin+'/mcp',{method:'POST',headers:{Authorization:auth,'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});const value=await response.json();assert.ok(!value.result.isError,JSON.stringify(value));return JSON.parse(value.result.content[0].text);}
 try{
- await start();assert.equal((await fetch(origin+'/api/drafts')).status,401);assert.equal((await fetch(origin+'/studio.html')).status,401);
+ await start();assert.equal((await fetch(origin+'/api/drafts')).status,401);
+ const unauthStudio=await fetch(origin+'/studio.html');assert.equal(unauthStudio.status,401);assert.equal(unauthStudio.headers.get('www-authenticate'),null);
+ const badLogin=await fetch(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({password:'wrong-password-1234',next:'/studio.html'})});
+ assert.equal(badLogin.status,401);
+ const goodLogin=await fetch(origin+'/login',{method:'POST',redirect:'manual',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({password,next:'/studio.html'})});
+ assert.equal(goodLogin.status,303);const cookie=goodLogin.headers.get('set-cookie')?.split(';')[0];assert.ok(cookie?.startsWith('papercraft_session='));
+ assert.equal((await fetch(origin+'/studio.html',{headers:{Cookie:cookie}})).status,200);
  assert.equal((await fetch(origin+'/studio.html',{headers:{Authorization:auth}})).status,200);
  const forbidden=await fetch(origin+'/api/drafts',{method:'POST',headers:{Authorization:auth,'Content-Type':'application/json',Origin:'https://wrong.invalid'},body:'{}'});assert.equal(forbidden.status,403);
  const draft=await api('drafts',{kind:'traditional',title:'Self-host fixture',idea:'Existing sample used only for portability checks.'});
@@ -44,7 +50,7 @@ try{
  assert.equal((await api('drafts/'+draft.id)).published_version,null);
  await api('drafts/'+draft.id+'/approve',{versionId:revised.latest_version},{'X-Parent-Review':'approve-version'});
  const before=await api('drafts/'+draft.id),catalog=await api('catalog');assert.ok(catalog.stories.some(s=>s.version===revised.latest_version));
- await exportRemote(origin,join(temp,'remote-archive'),{basicAuth:'studio:'+password});
+ await exportRemote(origin,join(temp,'remote-archive'),{password});
  await stop(server);server=null;
  exportLocal(data,join(temp,'archive'));importArchive(join(temp,'archive'),join(temp,'restored'));importArchive(join(temp,'remote-archive'),join(temp,'remote-restored'));
  assert.throws(()=>importArchive(join(temp,'archive'),join(temp,'restored')),/must not exist/);

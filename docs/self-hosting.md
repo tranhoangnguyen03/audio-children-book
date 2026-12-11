@@ -22,7 +22,7 @@ Copy `.env.example` to `.env` and keep it private (on Unix: `chmod 600 .env`). N
 | STUDIO_ORIGIN | Exact browser origin, without a path; default http://127.0.0.1:3000 |
 | HOST / PORT | Listening address and port; default 127.0.0.1 / 3000 |
 | STUDIO_DATA_DIR | Persistent database/audio directory; resolve relative paths from the working directory |
-| STUDIO_PASSWORD | Shared browser password; username is studio; minimum 16 characters |
+| STUDIO_PASSWORD | Shared family password (password-only browser sign-in) |
 | STUDIO_WORKER_KEY | Separate server/worker secret; minimum 24 characters |
 | STUDIO_SITE_URL | Worker destination; local HTTP origin or your HTTPS origin |
 | STUDIO_API_BASE / STUDIO_MODEL / STUDIO_API_KEY | HTTPS OpenAI-compatible endpoint ending in /v1, model and credential |
@@ -30,7 +30,7 @@ Copy `.env.example` to `.env` and keep it private (on Unix: `chmod 600 .env`). N
 
 The standalone server enables background jobs. Start the worker too; otherwise submitted jobs remain queued. Missing provider credentials do not prevent reading existing books; generation reports that configuration is missing.
 
-All pages, audio, API and MCP routes require authentication. Browser access uses HTTP Basic authentication; browsers remember it for the session. The worker secret authorizes only `/api/worker/*`, not parent publishing. Same-origin checks remain on browser mutations. `/mcp` and `/api/studio` accept authenticated JSON POST requests for existing agent tools; clients must support Basic auth. No OAuth/ChatGPT plugin registration is included.
+All pages, audio, API and MCP routes require authentication. Browser access uses a password-only sign-in form (`/login`) that sets an `HttpOnly`, `SameSite=Lax` session cookie. The worker secret authorizes only `/api/worker/*`, not parent publishing. Same-origin checks remain on browser mutations. `/mcp` and `/api/studio` accept authenticated JSON POST requests with `Authorization: Bearer <STUDIO_PASSWORD>` (or a session cookie). No OAuth/ChatGPT plugin registration is included.
 
 Keep the default loopback binding for local-only use. To access the service from another device, use HTTPS through a reverse proxy and set STUDIO_ORIGIN to that HTTPS origin. A sample Caddy configuration is in selfhost/Caddyfile.example. Keep the Node listener on loopback, avoid public port 3000, and leave the Authorization header intact. The proxy must support streaming responses and long model calls (up to five minutes); do not buffer or impose a short response timeout. Do not expose a Sites development preview with mock auth as a private server.
 
@@ -77,7 +77,7 @@ To transfer from Sites later, the same archive format supports a read-only HTTP 
 node --env-file=.env selfhost/archive.mjs export-url https://YOUR-SITE ./backups/from-sites
 ```
 
-Set `STUDIO_EXPORT_SITE_TOKEN` privately in the environment from the supported Sites service-access mechanism. For another standalone instance, use `STUDIO_EXPORT_BASIC_AUTH=studio:YOUR_PASSWORD` instead. Do not put credentials in the command or URL. The source must be idle. This reads drafts, every saved version and their cached recordings through existing APIs; it does not modify or publish anything. It detects changed draft records and aborts rather than accept a mixed export. HTTP export transfers recordings referenced by saved versions; local export also includes other narration-cache rows. Imported narration cache timestamps from HTTP exports reflect export time because the source API does not expose the originals. Production export was deliberately not run for this change.
+Set `STUDIO_EXPORT_SITE_TOKEN` privately in the environment from the supported Sites service-access mechanism. For another standalone instance, use `STUDIO_EXPORT_PASSWORD=YOUR_PASSWORD` instead. Do not put credentials in the command or URL. The source must be idle. This reads drafts, every saved version and their cached recordings through existing APIs; it does not modify or publish anything. It detects changed draft records and aborts rather than accept a mixed export. HTTP export transfers recordings referenced by saved versions; local export also includes other narration-cache rows. Imported narration cache timestamps from HTTP exports reflect export time because the source API does not expose the originals. Production export was deliberately not run for this change.
 
 ## Updates and recovery
 

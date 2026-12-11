@@ -42,9 +42,9 @@ export function importArchive(source,target){
 }
 // Read-only bridge for an existing Sites installation. Never invoked by startup/tests.
 // Caller must stop editing/generation during export. Credentials come only from the environment.
-export async function exportRemote(origin,target,{siteToken,basicAuth}={}){
+export async function exportRemote(origin,target,{siteToken,password}={}){
  const base=new URL(origin);if(!['https:','http:'].includes(base.protocol)||base.username||base.password||(base.protocol!=='https:'&&!['localhost','127.0.0.1'].includes(base.hostname)))throw Error('Use HTTPS for a remote source');
- const headers={...(siteToken?{'OAI-Sites-Authorization':'Bearer '+siteToken}:{}),...(basicAuth?{Authorization:'Basic '+Buffer.from(basicAuth).toString('base64')}:{})};
+ const headers={...(siteToken?{'OAI-Sites-Authorization':'Bearer '+siteToken}:{}),...(password?{Authorization:'Bearer '+password}:{})};
  const get=async path=>{const response=await fetch(new URL('/api/'+path,base),{headers,redirect:'error'});if(!response.ok)throw Error('Export read failed: '+response.status+' '+path);return response;};
  const out=destination(target);
  try{
@@ -69,6 +69,6 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const [action,source,target]=process.argv.slice(2);
  if(action==='export'&&source)console.log(exportLocal(resolve(process.env.STUDIO_DATA_DIR||join(root,'data')),source));
  else if(action==='import'&&source&&target)console.log(importArchive(resolve(source),target));
- else if(action==='export-url'&&source&&target)console.log(await exportRemote(source,target,{siteToken:process.env.STUDIO_EXPORT_SITE_TOKEN,basicAuth:process.env.STUDIO_EXPORT_BASIC_AUTH}));
+ else if(action==='export-url'&&source&&target)console.log(await exportRemote(source,target,{siteToken:process.env.STUDIO_EXPORT_SITE_TOKEN,password:process.env.STUDIO_EXPORT_PASSWORD}));
  else throw Error('Usage: archive.mjs export OUTPUT | import ARCHIVE NEW_DATA_DIR | export-url ORIGIN OUTPUT');
 }
