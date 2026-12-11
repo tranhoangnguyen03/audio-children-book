@@ -5,7 +5,7 @@ import {checkQuotes,scriptsFor} from './runtime';
 import {batchPlan} from '../public/batches.js';
 
 const facets=['text','visuals','animation','voice'];
-const placementKeys=['x','y','pivotX','pivotY'];
+const placementKeys=['x','y','pivotX','pivotY','poseGroup'];
 const timingKeys=['delay','sway','fromBeat','toBeat','fromTime','toTime','motion'];
 const motionKeys=[...placementKeys,...timingKeys];
 const plannerPrompt=`You are the parent’s story edit planner. Return JSON only:
@@ -28,15 +28,15 @@ function editPromptFor(taskFacets:string[]){
   'If previousError is present in input, fix that exact mistake while still fulfilling the instruction.'
  ];
  if(has('visuals')||has('animation')){
-  lines.push('Canvas is 1000 by 850 (x increases right, y increases down). Up to 100 layers/page and 1–40 paths/layer. LAYER has {id:string, paths:[{d:SVG_PATH, fill:"#hexhex"}]} (SVG path geometry commands M/L/C/Q/Z etc. only; fill belongs inside each path, NEVER top-level fill), plus optional x, y, pivotX, pivotY. Rendering adds paper texture/shadows. Keep layer ids unique.');
-  lines.push('Layer array order sets paint order (later layers paint in front); keep connected parts together and silhouettes legible at thumbnail size.');
+  lines.push('Canvas is 1000 by 850 (x increases right, y increases down). Up to 100 layers/page and 1–40 paths/layer. LAYER has {id:string, poseGroup?:string, paths:[{d:SVG_PATH, fill:"#hexhex"}]} (SVG path geometry commands M/L/C/Q/Z etc. only; fill belongs inside each path, NEVER top-level fill), plus optional x, y, pivotX, pivotY. Rendering adds paper texture/shadows. Keep layer ids unique.');
+  lines.push('Layer array order sets paint order (later layers paint in front); keep connected parts together and silhouettes legible at thumbnail size. Never duplicate a character: tag alternate poses of the same character with the same poseGroup (e.g. poseGroup:"lady") so the renderer hides earlier poses automatically, and never combine toBeat > fromBeat with fromTime/toTime.');
  }
  if(has('visuals')&&has('animation')){
-  lines.push('Allowed operations: insert (unique id, after:null for front or existing layer id), remove, replace (keep layer id), set. Allowed set keys: paths, x, y, pivotX, pivotY, delay, sway, fromBeat, toBeat, fromTime, toTime, motion (2–16 keyframes {t:0..30, x?:number, y?:number, rotate?:number, scale?:0.05..4}).');
+  lines.push('Allowed operations: insert (unique id, after:null for front or existing layer id), remove, replace (keep layer id), set. Allowed set keys: paths, x, y, pivotX, pivotY, poseGroup, delay, sway, fromBeat, toBeat, fromTime, toTime, motion (2–16 keyframes {t:0..30, x?:number, y?:number, rotate?:number, scale?:0.05..4}).');
  }else if(has('visuals')){
-  lines.push('Visuals-only rule: edit background ("#hexhex"), insert/remove layers, replace layer geometry/placement, or set ONLY {paths, x, y, pivotX, pivotY}. DO NOT put id, fill, rotate, scale, opacity, zIndex, or timing/animation fields (delay, sway, fromBeat, toBeat, fromTime, toTime, motion) in set.values or unset, and OMIT timing/animation fields from replace.layer so the server preserves existing timing automatically.');
+  lines.push('Visuals-only rule: edit background ("#hexhex"), insert/remove layers, replace layer geometry/placement, or set ONLY {paths, x, y, pivotX, pivotY, poseGroup}. DO NOT put id, fill, rotate, scale, opacity, zIndex, or timing/animation fields (delay, sway, fromBeat, toBeat, fromTime, toTime, motion) in set.values or unset, and OMIT timing/animation fields from replace.layer so the server preserves existing timing automatically.');
  }else if(has('animation')){
-  lines.push('Animation-only rule: use set only to change/unset timing and transform properties: x, y, pivotX, pivotY, delay, sway, fromBeat, toBeat, fromTime, toTime, motion (2–16 keyframes {t:0..30, x?:number, y?:number, rotate?:number, scale?:0.05..4}). Do NOT edit paths or insert/remove/replace layers.');
+  lines.push('Animation-only rule: use set only to change/unset timing and transform properties: x, y, pivotX, pivotY, poseGroup, delay, sway, fromBeat, toBeat, fromTime, toTime, motion (2–16 keyframes {t:0..30, x?:number, y?:number, rotate?:number, scale?:0.05..4}). Do NOT edit paths or insert/remove/replace layers.');
  }
  if(has('text'))lines.push('Text rule: keep passage counts identical in English and Vietnamese and preserve lockedQuotes verbatim.');
  if(has('voice'))lines.push('Voice rule: set voice.en / voice.vi only to warm, calm, or cheerful.');
@@ -131,7 +131,7 @@ export async function advanceEdit(env:any,j:any,input:any,save:(status?:string,e
  if(committed){state.versionId=j.id;const saved=await getVersion(env,j.id),old=new Set((await passages(base.story)).map(p=>p.hash));state.audioHashes=(await passages(saved.story)).filter(p=>!old.has(p.hash)).map(p=>p.hash);state.phase='narration';delete state.outputs;return save();}
  insist(d.latest_version===base.id,'This story changed since the edit was submitted. Submit your direction against the latest version.',409);
  if(state.phase==='edit_plan'){
-  const raw=await modelJSON(env,[{role:'system',content:plannerPrompt},{role:'user',content:JSON.stringify({comment:state.message,viewedPage:(j.request.contextPage??j.request.page??0)+1,source:d.brief.source,lockedQuotes:d.brief.signaturePhrases?.phrases||[],cast:d.brief.studio?.visual?.characters,pages:base.story.pages.map((p:any,i:number)=>({page:i+1,title:p.title,passages:p.passages,scene:d.brief.studio?.scenePages?.[i],narrationDelivery:p.narrationDelivery||{en:'warm',vi:'warm'},layers:editablePage(p).art.layers.map((l:any)=>({id:l.id,fromBeat:l.fromBeat,toBeat:l.toBeat,hasMotion:!!l.motion?.length,timed:l.fromTime!=null||l.toTime!=null,hasPivot:l.pivotX!=null||l.pivotY!=null}))})),unbuiltPages:scriptsFor(d,base).length-base.story.pages.length})}]);
+  const raw=await modelJSON(env,[{role:'system',content:plannerPrompt},{role:'user',content:JSON.stringify({comment:state.message,viewedPage:(j.request.contextPage??j.request.page??0)+1,source:d.brief.source,lockedQuotes:d.brief.signaturePhrases?.phrases||[],cast:d.brief.studio?.visual?.characters,pages:base.story.pages.map((p:any,i:number)=>({page:i+1,title:p.title,passages:p.passages,scene:d.brief.studio?.scenePages?.[i],narrationDelivery:p.narrationDelivery||{en:'warm',vi:'warm'},layers:editablePage(p).art.layers.map((l:any)=>({id:l.id,fromBeat:l.fromBeat,toBeat:l.toBeat,hasMotion:!!l.motion?.length,timed:l.fromTime!=null||l.toTime!=null,hasPivot:l.pivotX!=null||l.pivotY!=null,...(l.poseGroup?{poseGroup:l.poseGroup}:{})}))})),unbuiltPages:scriptsFor(d,base).length-base.story.pages.length})}]);
   state.plan=validateEditPlan(raw,base.story.pages.length);state.outputs={};
   state.phase=state.plan.question?'edit_question':'edit_work';state.label=state.plan.question||state.plan.summary;
   console.info('studio.edit.plan',JSON.stringify({jobId:j.id,baseVersion:base.id,pages:state.plan.tasks.map((t:any)=>({page:t.page,facets:t.facets})),question:!!state.plan.question}));

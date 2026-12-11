@@ -330,8 +330,9 @@ try{
 assert.throws(()=>applyEdit(editPages[0],{facets:['animation']},{summary:'Bad rewrite',content:{title:{en:'New',vi:'Mới'}}}),/outside/);
 assert.throws(()=>applyEdit(editPages[0],{facets:['animation']},{summary:'Bad geometry',operations:[{op:'set',id:editPages[0].art.layers[0].id||'studio-layer-0',values:{paths:[]}}]}),/outside/);
 const sampleVisualPage=structuredClone(editPages[0]);sampleVisualPage.art.layers[0]={...sampleVisualPage.art.layers[0],id:'layer-0',toBeat:1,pivotX:10,pivotY:20,fromTime:1.2,motion:[{t:0,rotate:0},{t:1,rotate:4}]};
-const visualSetOk=applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Move and tweak paths while echoing defaults and reordered motion',operations:[{op:'set',id:'layer-0',values:{id:'layer-0',fromBeat:0,toBeat:1,fromTime:1.2,toTime:null,x:15,y:-8,pivotX:30,pivotY:40,motion:[{rotate:0,t:0},{rotate:4,t:1}],paths:sampleVisualPage.art.layers[0].paths},unset:['delay']}]});
-assert.equal(visualSetOk.page.art.layers[0].x,15);assert.equal(visualSetOk.page.art.layers[0].pivotX,30);assert.equal(visualSetOk.page.art.layers[0].toBeat,1);
+const visualSetOk=applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Move and tweak paths while echoing defaults and reordered motion',operations:[{op:'set',id:'layer-0',values:{id:'layer-0',poseGroup:'hero',fromBeat:0,toBeat:1,fromTime:1.2,toTime:null,x:15,y:-8,pivotX:30,pivotY:40,motion:[{rotate:0,t:0},{rotate:4,t:1}],paths:sampleVisualPage.art.layers[0].paths},unset:['delay']}]});
+assert.equal(visualSetOk.page.art.layers[0].x,15);assert.equal(visualSetOk.page.art.layers[0].pivotX,30);assert.equal(visualSetOk.page.art.layers[0].toBeat,1);assert.equal(visualSetOk.page.art.layers[0].poseGroup,'hero');
+assert.throws(()=>applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Bad poseGroup',operations:[{op:'set',id:'layer-0',values:{poseGroup:'bad space'}}]}),/poseGroup/);
 const {motion:_m,toBeat:_tb,fromTime:_ft,...strippedLayer}=sampleVisualPage.art.layers[0];
 const visualReplaceOk=applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Replace geometry keeping omitted timing intact',operations:[{op:'replace',id:'layer-0',layer:{...strippedLayer,pivotX:55,pivotY:65}}]});
 assert.equal(visualReplaceOk.page.art.layers[0].pivotX,55);

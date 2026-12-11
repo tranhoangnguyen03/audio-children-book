@@ -21,6 +21,7 @@ export function validateStory(s:any){
         insist(Array.isArray(layer.paths)&&layer.paths.length>=1&&layer.paths.length<=40,'Each layer needs 1–40 paths.');
         for(const path of layer.paths){text(path.d,'Path',8000);insist(/^[MmZzLlHhVvCcSsQqTtAa0-9.,eE+\s-]+$/.test(path.d),'Use SVG path commands and numbers only.');insist(/^#[0-9a-f]{6}$/i.test(path.fill),'Path fill must be a hex colour.');}
         for(const key of ['x','y','pivotX','pivotY','delay','sway','fromBeat','toBeat'])if(layer[key]!=null)insist(Number.isFinite(layer[key]),`Layer ${key} must be a number.`);
+        if(layer.poseGroup!=null)insist(typeof layer.poseGroup==='string'&&/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(layer.poseGroup),'Layer poseGroup must use 1–64 letters, digits, hyphens or underscores.');
         for(const key of ['fromTime','toTime'])if(layer[key]!=null)insist(Number.isFinite(layer[key])&&layer[key]>=0&&layer[key]<=30,'Pose times must be within 0–30 seconds.');
         if(layer.toTime!=null)insist(layer.toTime>(layer.fromTime??0),'Pose end must follow its start.');
         if(layer.fromBeat!=null)insist(layer.fromBeat>=0&&layer.fromBeat<n,'Layer fromBeat is outside this page.');
