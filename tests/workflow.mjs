@@ -329,13 +329,17 @@ try{
 
 assert.throws(()=>applyEdit(editPages[0],{facets:['animation']},{summary:'Bad rewrite',content:{title:{en:'New',vi:'Mới'}}}),/outside/);
 assert.throws(()=>applyEdit(editPages[0],{facets:['animation']},{summary:'Bad geometry',operations:[{op:'set',id:editPages[0].art.layers[0].id||'studio-layer-0',values:{paths:[]}}]}),/outside/);
-const sampleVisualPage=structuredClone(editPages[0]);sampleVisualPage.art.layers[0]={...sampleVisualPage.art.layers[0],id:'layer-0',toBeat:1,pivotX:10,pivotY:20,motion:[{t:0,rotate:0},{t:1,rotate:4}]};
-const visualSetOk=applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Move and tweak paths while echoing unchanged toBeat',operations:[{op:'set',id:'layer-0',values:{id:'layer-0',toBeat:1,x:15,y:-8,pivotX:30,pivotY:40,paths:sampleVisualPage.art.layers[0].paths},unset:['delay']}]});
+const sampleVisualPage=structuredClone(editPages[0]);sampleVisualPage.art.layers[0]={...sampleVisualPage.art.layers[0],id:'layer-0',toBeat:1,pivotX:10,pivotY:20,fromTime:1.2,motion:[{t:0,rotate:0},{t:1,rotate:4}]};
+const visualSetOk=applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Move and tweak paths while echoing defaults and reordered motion',operations:[{op:'set',id:'layer-0',values:{id:'layer-0',fromBeat:0,toBeat:1,fromTime:1.2,toTime:null,x:15,y:-8,pivotX:30,pivotY:40,motion:[{rotate:0,t:0},{rotate:4,t:1}],paths:sampleVisualPage.art.layers[0].paths},unset:['delay']}]});
 assert.equal(visualSetOk.page.art.layers[0].x,15);assert.equal(visualSetOk.page.art.layers[0].pivotX,30);assert.equal(visualSetOk.page.art.layers[0].toBeat,1);
-const visualReplaceOk=applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Replace paths and pivot keeping timing intact',operations:[{op:'replace',id:'layer-0',layer:{...sampleVisualPage.art.layers[0],pivotX:55,pivotY:65}}]});
+const {motion:_m,toBeat:_tb,fromTime:_ft,...strippedLayer}=sampleVisualPage.art.layers[0];
+const visualReplaceOk=applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Replace geometry keeping omitted timing intact',operations:[{op:'replace',id:'layer-0',layer:{...strippedLayer,pivotX:55,pivotY:65}}]});
 assert.equal(visualReplaceOk.page.art.layers[0].pivotX,55);
+assert.deepEqual(visualReplaceOk.page.art.layers[0].motion,sampleVisualPage.art.layers[0].motion);
+assert.equal(visualReplaceOk.page.art.layers[0].toBeat,1);assert.equal(visualReplaceOk.page.art.layers[0].fromTime,1.2);
 assert.throws(()=>applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Bad timing change',operations:[{op:'set',id:'layer-0',values:{motion:[{t:0,rotate:0},{t:1,rotate:9}]}}]}),/outside.*motion/);
-assert.throws(()=>applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Bad beat change',operations:[{op:'set',id:'layer-0',values:{fromBeat:0}}]}),/outside.*fromBeat/);
+assert.throws(()=>applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Bad beat change',operations:[{op:'set',id:'layer-0',values:{fromBeat:1}}]}),/outside.*fromBeat/);
+assert.throws(()=>applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Bad unset shape',operations:[{op:'set',id:'layer-0',unset:'motion'}]}),e=>e?.status===400);
 assert.throws(()=>validateEditPlan({summary:'Cycle',tasks:[{page:1,facets:['visuals'],instruction:'Edit',dependsOn:[2]},{page:2,facets:['visuals'],instruction:'Edit',dependsOn:[1]}]},2),/cycle/);
 const voiced=applyEdit(editPages[0],{facets:['voice']},{summary:'Calmer Vietnamese delivery.',voice:{vi:'calm'}}).page;
 const oldClips=await passages({...story,pages:[editPages[0]]}),newClips=await passages({...story,pages:[voiced]});
@@ -386,6 +390,36 @@ try{
  assert.ok(recorded.includes('[warmly] An updated first sentence.'));assert.ok(recorded.some(t=>t.startsWith('[calmly] ')));
  assert.equal((await api('drafts/'+editDraft.id)).data.brief.studio.scriptPages[0].en[0],'An updated first sentence.');
  console.log('PASS: composite text/visual/animation/voice edit, dependency ordering, transient failure reuses successful sibling, only changed audio generated.');
+}finally{globalThis.fetch=realFetch;}
+
+// Visual edit validation failure runs 1 bounded self-correction turn with previousError, and manual Retry preserves sibling outputs & concurrent safety.
+const selfHealDraft=(await api('drafts/'+editDraft.id)).data;const selfHealCalls=[];let p2Attempts=0,seenPrevError=null;
+globalThis.fetch=async(url,options)=>{
+ if(String(url).includes('elevenlabs.io'))return new Response(new Uint8Array([1,2,3]));
+ const {messages}=JSON.parse(options.body);
+ if(messages[0].content.includes('parent’s story edit planner'))return modelAnswer({summary:'Refine pages 1 and 2.',tasks:[{page:1,facets:['visuals'],instruction:'Tint page 1 background.',dependsOn:[]},{page:2,facets:['visuals'],instruction:'Adjust page 2 silhouette.',dependsOn:[]}]});
+ assert.ok(!messages[0].content.includes('STORY = {title:'),'Visual edit executor received full story generation paperFormat');
+ const raw=messages[1].content,ctx=JSON.parse(Array.isArray(raw)?raw[0].text:raw),p=ctx.task.page;selfHealCalls.push(p);
+ if(p===1)return modelAnswer({summary:'Updated page 1 background.',background:'#f4ead2'});
+ p2Attempts++;seenPrevError=ctx.previousError||null;
+ if(p2Attempts<=2)return modelAnswer({summary:'Bad timing tweak',operations:[{op:'set',id:ctx.page.art.layers[0].id,values:{motion:[{t:0,x:5},{t:1,x:9}]}}]});
+ return modelAnswer({summary:'Fixed page 2 placement only.',operations:[{op:'set',id:ctx.page.art.layers[0].id,values:{pivotX:42}}]});
+};
+try{
+ const jobReq={requestId:'self-heal-edit-fixture',stage:'edit',page:0,versionId:selfHealDraft.latest_version,briefRevision:selfHealDraft.brief_revision,message:'Refine pages 1 and 2 visuals.'};
+ await api(`drafts/${editDraft.id}/jobs`,'POST',jobReq);
+ let lease=(await worker('claim')).data;await worker('advance',lease);
+ const need=await worker('advance',lease);const failed=(await worker('advance',{...lease,frames:await renderPrototypeFrames(need.data.story)})).data;
+ assert.equal(failed.status,'failed');assert.ok(failed.error.includes('motion'));assert.deepEqual(failed.state.completedPages,[1]);
+ assert.ok(seenPrevError?.includes('motion'),'In-job self-correction missed previousError');
+ const [r1,r2]=await Promise.all([api(`drafts/${editDraft.id}/retry-edit`,'POST',{jobId:jobReq.requestId}),api(`drafts/${editDraft.id}/retry-edit`,'POST',{jobId:jobReq.requestId})]);
+ assert.equal(r1.status,202);assert.equal(r2.status,202);
+ lease=(await worker('claim')).data;const need2=await worker('advance',lease);assert.equal(need2.data.story.pages.length,1);
+ let done=(await worker('advance',{...lease,frames:await renderPrototypeFrames(need2.data.story)})).data;
+ while(done.status==='running')done=(await worker('advance',lease)).data;
+ assert.equal(done.status,'complete');assert.ok(seenPrevError?.includes('motion'),'Manual Retry missed persisted previousError');
+ assert.deepEqual(selfHealCalls,[1,2,2,2],'Page 1 was needlessly regenerated or self-correction count exceeded 2');
+ console.log('PASS: validation feedback self-correction, persisted previousError across manual retry, and concurrent retry-edit idempotency.');
 }finally{globalThis.fetch=realFetch;}
 
 // Older saved books have no studio.scriptPages. A page edit must not turn the

@@ -28,7 +28,7 @@ export async function runWorker({origin,siteToken,workerKey,signal,fetchImpl=fet
     const result=await post('advance',{...lease,...(frames?{frames}:{})});frames=undefined;
     if(result.needsFrames){frames=await renderFrames(result.story);continue;}
     if(result.waiting){await pause(10000,undefined,{signal});continue;}
-    onEvent(JSON.stringify({event:result.status,jobId:lease.id,phase:result.state?.phase}));
+    onEvent(JSON.stringify({event:result.status,jobId:lease.id,phase:result.state?.phase,...(result.error?{error:result.error}:{})}));
     if(['complete','failed'].includes(result.status))break;
    }
   }catch(error){if(!signal?.aborted){onEvent(JSON.stringify({event:'worker_error',jobId:lease?.id,message:error.message}));await pause(5000,undefined,{signal}).catch(()=>{});}}

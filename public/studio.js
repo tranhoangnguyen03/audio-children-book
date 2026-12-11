@@ -203,7 +203,7 @@ init().catch(e=>{$('workspace').innerHTML='<div class="wizard panel"><h2>The stu
 
 function editResultView(){
  if(editJob?.draftId===draft.id&&editJob.state?.phase==='edit_question')return `<div class="ready-note" role="status"><strong>One choice to resolve</strong><p>${esc(editJob.state.plan.question)}</p><p class="help">Reply through Suggest an edit below. Nothing has changed.</p></div>`;
- if(editJob?.draftId===draft.id&&editJob.status==='failed')return `<div class="ready-note run-failed" role="status"><strong>Edit paused</strong><p>${esc(editJob.error)}</p><button id="retry-edit" class="primary">Retry unfinished work</button></div>`;
+ if(editJob?.draftId===draft.id&&editJob.stage==='edit'&&editJob.status==='failed')return `<div class="ready-note run-failed" role="status"><strong>Edit paused</strong><p>${esc(editJob.error)}</p>${editJob.state?.completedPages?.length?`<p class="help">Pages already saved: ${editJob.state.completedPages.join(', ')}</p>`:''}<button id="retry-edit" class="primary">Retry unfinished work</button></div>`;
  const result=draft.brief.editResult;if(!result||result.versionId!==version?.id)return '';
  return `<div class="ready-note"><strong>What changed</strong><p>${esc(result.summary)}</p><div class="actions">${result.changes.map(c=>`<button class="secondary" data-edited-page="${c.page-1}">Page ${c.page} · ${esc(c.facets.join(', '))}</button>`).join('')}</div><details><summary>Changes by page</summary>${result.changes.map(c=>`<p>Page ${c.page}: ${esc(c.summary)}</p>`).join('')}</details><div class="actions"><button id="edit-before" class="secondary" aria-pressed="false">Before</button><button id="edit-after" class="secondary" aria-pressed="true">After</button></div><p id="comparison-note" class="help">Showing the revised version.</p></div>`;
 }
@@ -232,9 +232,10 @@ async function runPlannedEdit(message){
  }finally{lockGeneration(false);render();paintProgress();}
 }
 async function resumePlannedEdit(){
+ if(generating||!editJob)return;
  beginProgress('Resuming saved edit');lockGeneration(true);
- try{const job=await api('drafts/'+draft.id+'/retry-edit',{method:'POST',body:JSON.stringify({jobId:editJob.id})});await watchBackground(job);}
- catch(e){endProgress('failed','Edit needs attention',e.message);notice(e.message);}
+ try{const job=await api('drafts/'+draft.id+'/retry-edit',{method:'POST',body:JSON.stringify({jobId:editJob.id})});editJob=job;await watchBackground(job);}
+ catch(e){endProgress('failed','Edit needs attention',e.message);notice(e.message);void fetch('/api/client-error',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestId:editJob.id,phase:'edit_retry_or_watch',message:String(e.message).slice(0,500)})}).catch(()=>{});}
  finally{lockGeneration(false);render();paintProgress();}
 }
 
