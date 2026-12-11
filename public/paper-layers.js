@@ -1,10 +1,16 @@
+let cachedGrain=null;
+function grainCanvas(){
+ if(typeof window!=='undefined'&&cachedGrain)return cachedGrain;
+ const grain=document.createElement('canvas');grain.width=grain.height=128;const g=grain.getContext('2d');let seed=691;
+ for(let i=0;i<2200;i++){seed=(seed*16807)%2147483647;const x=seed%128;seed=(seed*16807)%2147483647;g.fillStyle=i%2?'#ffffff12':'#3529190b';g.fillRect(x,seed%128,1,1);}
+ if(typeof window!=='undefined')cachedGrain=grain;
+ return grain;
+}
 export function createScene(canvas,options={}){
  const c=canvas.getContext('2d');const reduced=options.still||(!options.inspectMotion&&matchMedia('(prefers-reduced-motion: reduce)').matches);
  const story=options.story;let lastPage=-1,lastBeat=-1,changedAt=0,previousBeat=-1;
  const cached=new Map();
- const grain=document.createElement('canvas');grain.width=grain.height=128;const g=grain.getContext('2d');let seed=691;
- for(let i=0;i<2200;i++){seed=(seed*16807)%2147483647;const x=seed%128;seed=(seed*16807)%2147483647;g.fillStyle=i%2?'#ffffff12':'#3529190b';g.fillRect(x,seed%128,1,1);}
- const texture=c.createPattern(grain,'repeat');
+ const texture=c.createPattern(grainCanvas(),'repeat');
  function ease(t){return t>=1?1:1-Math.exp(-7*t)*Math.cos(7*t);}
  return {render({page,beat,time,enteredAt,actionAt}){
   if(lastPage!==page){lastPage=page;lastBeat=beat;previousBeat=-1;changedAt=enteredAt;}
