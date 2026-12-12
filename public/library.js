@@ -46,6 +46,7 @@ function render() {
   document.documentElement.lang = language;
   document.title = text.shelf;
   $('shelf-name').textContent = text.shelf;
+  $('parent-workspace').textContent = text.parentWorkspace;
   $('choose').textContent = text.choose;
   $('all').textContent = text.all;
   $('favorites').textContent = text.favorites;

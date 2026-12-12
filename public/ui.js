@@ -1,6 +1,6 @@
 export const ui = {
   en: {
-    shelf:'Our story shelf', library:'Bookshelf', choose:'Pick a story',
+    shelf:'Our story shelf', library:'Bookshelf', parentWorkspace:'Parent workspace', choose:'Pick a story',
     all:'All stories', favorites:'Favourites', addFavorite:'Add to favourites',
     removeFavorite:'Remove from favourites', read:'Read story', again:'Read again',
     continue:'Continue reading', restart:'Start over', empty:'Your favourite stories will appear here.',
@@ -19,7 +19,7 @@ export const ui = {
     continuePage: page => 'Continue from page ' + page
   },
   vi: {
-    shelf:'Tủ sách của bé', library:'Tủ sách', choose:'Chọn một câu chuyện',
+    shelf:'Tủ sách của bé', library:'Tủ sách', parentWorkspace:'Góc phụ huynh', choose:'Chọn một câu chuyện',
     all:'Tất cả truyện', favorites:'Yêu thích', addFavorite:'Thêm vào yêu thích',
     removeFavorite:'Bỏ yêu thích', read:'Đọc truyện', again:'Đọc lại',
     continue:'Đọc tiếp', restart:'Đọc từ đầu', empty:'Những truyện bé yêu thích sẽ xuất hiện ở đây.',

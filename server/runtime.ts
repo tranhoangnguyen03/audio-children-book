@@ -99,6 +99,8 @@ export async function generateCheckpoint(env:any,input:any){
     text(content.summary,'Proposal summary',4000);
     if(stage==='story'){
      studio.scriptPages=scriptPages(content.pages);checkQuotes(d.brief.signaturePhrases?.phrases||[],content.pages);
+     if(content.title?.en&&content.title?.vi)studio.bookMeta={...(studio.bookMeta||{}),title:{en:text(content.title.en,'English book title',200),vi:text(content.title.vi,'Vietnamese book title',200)}};
+     if(content.description?.en&&content.description?.vi)studio.bookMeta={...(studio.bookMeta||{}),description:{en:text(content.description.en,'English book description',500),vi:text(content.description.vi,'Vietnamese book description',500)}};
      const phrases=content.signaturePhrases||[];insist(Array.isArray(phrases)&&phrases.length<=50,'Invalid source sayings.',502);for(const q of phrases){text(q.text,'Source saying',2000);insist(['vi','en'].includes(q.language)&&Number.isInteger(q.page)&&q.page>0&&q.page<=content.pages.length,'Invalid source saying page or language.',502);}checkQuotes(phrases,content.pages);
      const old=d.brief.signaturePhrases?.phrases||[],all=[...old,...phrases.filter((q:any)=>!old.some((x:any)=>x.text===q.text))];
      patch={source:text(content.source,'Source telling',4000),sourceReview:{status:'proposed',verified:false,adaptation:text(content.adaptation,'Adaptation',4000),note:'Model-proposed source telling; not independently checked against a retrieved text.'},signaturePhrases:{phrases:all}};
@@ -114,7 +116,8 @@ export async function generateCheckpoint(env:any,input:any){
      content.pages.forEach((p:any,i:number)=>{for(const lang of ['en','vi'])insist(JSON.stringify(p.passages?.[lang])===JSON.stringify(script[page+i][lang]),'The illustrations changed approved narration. The batch was not saved.',502);});
      const rebuild=d.brief.studio?.decisions?.batches?.status==='outdated';
      const pages=rebuild?[]:[...(v?.story.pages||[])].slice(0,script.length);pages.splice(page,content.pages.length,...content.pages);
-     const story=validateStory({title:v?.story.title||{en:d.title,vi:d.title},description:v?.story.description||{en:d.brief.idea,vi:d.brief.idea},renderer:'paper-layers',pages});
+     const bookMeta=d.brief.studio?.bookMeta;
+     const story=validateStory({title:bookMeta?.title||v?.story.title||{en:d.title,vi:d.title},description:bookMeta?.description||v?.story.description||{en:d.brief.idea,vi:d.brief.idea},renderer:'paper-layers',pages});
      resultVersion=await saveVersion(env,{draftId:d.id,briefRevision:locked.brief_revision,baseVersionId:d.latest_version,story,notes:'Runtime batch pages '+(page+1)+'–'+(page+content.pages.length)+': '+content.summary});
      studio.batchQA||={};
      if(!rebuild&&v)for(const [key,qa] of Object.entries(studio.batchQA) as any){if(key===v.id||key.startsWith(v.id+':'))studio.batchQA[resultVersion.versionId+':'+qa.page]=structuredClone(qa);}

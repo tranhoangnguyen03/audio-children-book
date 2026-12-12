@@ -112,13 +112,15 @@ console.log('PASS: parent can approve without model QA or narration; batch inspe
 // Exercise the production flow with deterministic model output; no provider calls.
 const currentBatch=await call('get_story_draft',{draftId:batchDraft.id});
 const fullPages=[...story.pages,...story.pages].slice(0,4);
-let runtimeDraft=await call('save_story_brief',{draftId:batchDraft.id,briefRevision:currentBatch.brief_revision,brief:{studio:{scriptPages:Object.fromEntries(fullPages.map((p,i)=>[i,{title:p.title.vi,vi:p.passages.vi,en:p.passages.en}])),decisions:{story:{status:'accepted'},scenes:{status:'accepted'},style:{status:'accepted'},batches:{status:'outdated'}}}}});
+let runtimeDraft=await call('save_story_brief',{draftId:batchDraft.id,briefRevision:currentBatch.brief_revision,brief:{studio:{bookMeta:{title:{en:'Bilingual Fixture Book',vi:'Truyện Thử Song Ngữ'},description:{en:'A short bilingual test story.',vi:'Một truyện thử nghiệm song ngữ.'}},scriptPages:Object.fromEntries(fullPages.map((p,i)=>[i,{title:p.title.vi,vi:p.passages.vi,en:p.passages.en}])),decisions:{story:{status:'accepted'},scenes:{status:'accepted'},style:{status:'accepted'},batches:{status:'outdated'}}}}});
 const realFetch=globalThis.fetch;let modelPages,modelEdits,modelCallCount=0,activeModels=0,peakModels=0;
 Object.assign(env,{STUDIO_API_BASE:'https://fixture.invalid/v1',STUDIO_API_KEY:'fixture-only',STUDIO_MODEL:'fixture'});
 globalThis.fetch=async(_url,options)=>{modelCallCount++;const request=JSON.parse(options.body),raw=request.messages[1].content,ctx=JSON.parse(Array.isArray(raw)?raw[0].text:raw),index=ctx.request.page-1;activeModels++;peakModels=Math.max(peakModels,activeModels);await new Promise(resolve=>setTimeout(resolve,index%2===0?40:20));activeModels--;return new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(modelEdits?{pageEdits:modelEdits.filter(e=>e.page===index+1),summary:'Focused art revision'}:{pages:[{...fullPages[index],passages:index===0?{en:['Model changed the text'],vi:['Sai lời kể']}:undefined}],summary:'Fixture page'})},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});};
 async function generatedPair(page,expectStatus=200){modelPages=fullPages.slice(page,page+2);const r=await handleAPI(new Request('https://test/api/drafts/'+runtimeDraft.id+'/generate',{method:'POST',headers:{Origin:'https://test','Content-Type':'application/json'},body:JSON.stringify({briefRevision:runtimeDraft.brief_revision,stage:'batches',page})}),env);assert.equal(r.status,expectStatus);if(expectStatus!==200)return;const events=(await r.text()).trim().split('\n').map(JSON.parse);assert.ok(!events.some(e=>e.type==='error'),JSON.stringify(events));runtimeDraft=events.find(e=>e.type==='done').draft;return (await api('versions/'+runtimeDraft.latest_version)).data;}
 try{
  const first=await generatedPair(0);
+ assert.deepEqual(first.story.title,{en:'Bilingual Fixture Book',vi:'Truyện Thử Song Ngữ'});
+ assert.deepEqual(first.story.description,{en:'A short bilingual test story.',vi:'Một truyện thử nghiệm song ngữ.'});
  assert.equal(peakModels,2,'The page requests still ran sequentially');
  assert.equal(modelCallCount,2,'Parallel generation added model calls');
  assert.deepEqual(first.story.pages,fullPages.slice(0,2),'Out-of-order completion changed page order');
