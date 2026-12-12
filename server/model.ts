@@ -1,4 +1,5 @@
 import {insist,Problem} from './story';
+import {recordUsage} from './auth';
 export function modelReady(env:any){return !!(env.STUDIO_API_BASE&&env.STUDIO_MODEL&&env.STUDIO_API_KEY);}
 export class ModelError extends Problem {
  constructor(public code:string,message:string,public receivedChars=0,public elapsedMs=0,public providerStatus?:number){super(502,message);this.name='ModelError';}
@@ -17,7 +18,7 @@ export async function modelJSON(env:any,messages:any[],onProgress:(n:number)=>vo
   }else{const data:any=await response.json();output=data.choices?.[0]?.message?.content||'';finish=data.choices?.[0]?.finish_reason||'';onProgress(output.length);}
   if(finish==='length')throw new ModelError('output_limit','The story service reached its response-size limit. Completed pages are saved. Retry the unfinished page; if this repeats, reduce its scene complexity.');
   const plain=output.trim().replace(/^```(?:json)?\s*/,'').replace(/\s*```$/,'');
-  try{return JSON.parse(plain);}catch{throw new ModelError('incomplete_response','The story service returned an incomplete proposal. Completed work is saved; retry the unfinished part.');}
+  try{const parsed=JSON.parse(plain);await recordUsage(env,{userId:env.usageUserId||env.user?.id||'admin',draftId:env.usageDraftId||null,jobId:env.usageJobId||null,kind:'llm',model:env.STUDIO_MODEL||null,inputChars:JSON.stringify(messages).length,outputChars:output.length,units:1});return parsed;}catch{throw new ModelError('incomplete_response','The story service returned an incomplete proposal. Completed work is saved; retry the unfinished part.');}
  }catch(e){
   if(e instanceof ModelError){e.receivedChars=output.length;e.elapsedMs=Date.now()-started;throw e;}
   if(e instanceof Error&&['TimeoutError','AbortError'].includes(e.name))throw new ModelError('model_timeout','The story service did not finish this part within 5 minutes. Completed pages are saved. Continue preparation to retry only the unfinished work.',output.length,Date.now()-started);

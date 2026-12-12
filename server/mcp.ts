@@ -1,5 +1,5 @@
 import {Problem,insist} from './story';
-import {rows,getDraft,getVersion,createDraft,saveBrief,saveVersion,narrate,recordReview,addFeedback,audioStatus,storyPackage} from './store';
+import {rows,currentUser,getDraft,getVersion,createDraft,saveBrief,saveVersion,narrate,recordReview,addFeedback,audioStatus,storyPackage} from './store';
 import {json} from './api';
 const str={type:'string'};
 const obj=(properties:any,required:string[]=[])=>({type:'object',properties,required,additionalProperties:false});
@@ -46,7 +46,7 @@ export async function handleMCP(request:Request,env:any){
    const origin=new URL(request.url).origin;
    try{
     if(name==='studio_guide')output=guide;
-    else if(name==='list_story_drafts')output=await rows(env,'SELECT id,title,brief_revision,latest_version,published_version FROM drafts ORDER BY updated_at DESC');
+    else if(name==='list_story_drafts')output=await rows(env,'SELECT id,title,brief_revision,latest_version,published_version FROM drafts WHERE user_id=? ORDER BY updated_at DESC',currentUser(env).id);
     else if(name==='get_story_draft')output=await getDraft(env,a.draftId);
     else if(name==='create_story_draft')output=await createDraft(env,a);
     else if(name==='save_story_brief')output=await saveBrief(env,a);

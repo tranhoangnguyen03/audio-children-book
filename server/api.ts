@@ -4,8 +4,22 @@ import {modelReady} from './model';
 import initialCatalog from '../public/catalog.json';
 import {Problem,insist} from './story';
 import {studioAction} from './studio';
-import {rows,one,getDraft,getVersion,createDraft,saveBrief,addFeedback,approve,unpublish,storyPackage,audioStatus,draftReadiness,narrate} from './store';
+import {adminOverview,createInvite,createPasswordReset,revokeInvite,toggleUserDisabled} from './auth';
+import {rows,one,currentUser,getDraft,getVersion,createDraft,saveBrief,addFeedback,approve,unpublish,enableShare,revokeShare,getSharedStory,sharedAudioAllowed,storyPackage,audioStatus,draftReadiness,narrate} from './store';
 export const json=(value:any,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
+async function serveAudio(env:any,request:Request,file:string){
+ insist(/^[0-9a-f]{64}\.mp3$/.test(file),'Recording not found.',404);
+ const object=await env.BUCKET.get('audio/'+file,{range:request.headers});
+ insist(object,'This recording is not ready yet.',404);
+ const headers=new Headers({'Content-Type':'audio/mpeg','Cache-Control':'private, max-age=31536000, immutable','Accept-Ranges':'bytes','ETag':object.httpEtag});
+ const range=object.range;
+ const partial=request.headers.has('Range')&&range;
+ const length=partial?(range.length??range.suffix??object.size-(range.offset??0)):object.size;
+ const offset=partial?(range.offset??object.size-length):0;
+ headers.set('Content-Length',String(length));
+ if(partial)headers.set('Content-Range',`bytes ${offset}-${offset+length-1}/${object.size}`);
+ return new Response(request.method==='HEAD'?null:object.body,{status:partial?206:200,headers});
+}
 export async function handleAPI(request:Request,env:any){
  try {
   const url=new URL(request.url),path=url.pathname.replace(/^\/api\//,'').split('/');
@@ -20,36 +34,43 @@ export async function handleAPI(request:Request,env:any){
   }
   if(path[0]==='client-error'&&request.method==='POST'){const body:any=await request.json();console.error('studio.client.error',JSON.stringify({requestId:String(body.requestId||'').slice(0,80),phase:String(body.phase||'').slice(0,80),message:String(body.message||'').slice(0,500)}));return json({saved:true});}
   if(path[0]==='runtime-config')return json({ready:modelReady(env),background:backgroundReady(env)});
+  if(path[0]==='me'&&request.method==='GET')return json(currentUser(env));
+  if(path[0]==='shared'&&path[1]){
+   if(path[2]==='audio'&&path[3]){
+    insist(/^[0-9a-f]{64}\.mp3$/.test(path[3])&&await sharedAudioAllowed(env,path[1],path[3].slice(0,-4)),'Recording not found.',404);
+    return serveAudio(env,request,path[3]);
+   }
+   if(!path[2]&&request.method==='GET')return json(await getSharedStory(env,path[1]));
+  }
+  if(path[0]==='admin'){
+   const user=currentUser(env);insist(user.role==='admin','Admin access required.',403);
+   if(path[1]==='overview'&&request.method==='GET')return json(await adminOverview(env));
+   if(path[1]==='invites'&&!path[2]&&request.method==='POST'){const body:any=await request.json().catch(()=>({}));return json(await createInvite(env,user.id,body),201);}
+   if(path[1]==='invites'&&path[2]&&path[3]==='revoke'&&request.method==='POST')return json(await revokeInvite(env,decodeURIComponent(path[2])));
+   if(path[1]==='users'&&path[2]&&path[3]==='toggle'&&request.method==='POST')return json(await toggleUserDisabled(env,decodeURIComponent(path[2])));
+   if(path[1]==='users'&&path[2]&&path[3]==='reset-link'&&request.method==='POST')return json(await createPasswordReset(env,decodeURIComponent(path[2])));
+  }
   if(path[0]==='jobs'&&path[1]&&request.method==='GET')return json(await jobStatus(env,path[1]));
   if(path[0]==='catalog'){
-   const published=await rows(env,'SELECT d.id,d.title,v.id AS version_id,v.story FROM drafts d JOIN versions v ON v.id=d.published_version ORDER BY d.updated_at DESC');
+   const published=await rows(env,'SELECT d.id,d.title,v.id AS version_id,v.story FROM drafts d JOIN versions v ON v.id=d.published_version WHERE d.user_id=? ORDER BY d.updated_at DESC',currentUser(env).id);
    return json({...initialCatalog,stories:[...initialCatalog.stories,...published.map((d:any)=>{const s=JSON.parse(d.story);return {id:d.id,status:'published',version:d.version_id,title:s.title,description:s.description,pageCount:s.pages.length,languages:['en','vi'],package:`/api/stories/${d.id}`,cover:{renderer:s.renderer,scene:s.renderer==='little-red'?'/stories/little-red/scene.js':'/paper-layers.js',page:s.pages[0]?{art:s.pages[0].art}:null}};})]});
   }
-  if(path[0]==='stories'&&path[1]){const d=await one(env,'SELECT published_version FROM drafts WHERE id=?',path[1]);insist(d?.published_version,'Approved story not found.',404);return json(await storyPackage(env,await getVersion(env,d.published_version)));}
+  if(path[0]==='stories'&&path[1]){const d=await one(env,'SELECT published_version FROM drafts WHERE id=? AND user_id=?',path[1],currentUser(env).id);insist(d?.published_version,'Approved story not found.',404);return json(await storyPackage(env,await getVersion(env,d.published_version)));}
   if(path[0]==='versions'&&path[1]){const v=await getVersion(env,path[1]);if(path[2]==='readiness'){const a=await audioStatus(env,v);return json({ready:a.ready,total:a.total,pageCount:v.story.pages.length});}return json(path[2]==='story'?await storyPackage(env,v):{...v,audio:await audioStatus(env,v)});}
-  if(path[0]==='audio'&&path[1]){
-   insist(/^[0-9a-f]{64}\.mp3$/.test(path[1]),'Recording not found.',404);
-   const object=await env.BUCKET.get('audio/'+path[1],{range:request.headers});
-   insist(object,'This recording is not ready yet.',404);
-   const headers=new Headers({'Content-Type':'audio/mpeg','Cache-Control':'private, max-age=31536000, immutable','Accept-Ranges':'bytes','ETag':object.httpEtag});
-   const range=object.range;
-   const partial=request.headers.has('Range')&&range;
-   const length=partial?(range.length??range.suffix??object.size-(range.offset??0)):object.size;
-   const offset=partial?(range.offset??object.size-length):0;
-   headers.set('Content-Length',String(length));
-   if(partial)headers.set('Content-Range',`bytes ${offset}-${offset+length-1}/${object.size}`);
-   return new Response(request.method==='HEAD'?null:object.body,{status:partial?206:200,headers});
-  }
+  if(path[0]==='audio'&&path[1])return serveAudio(env,request,path[1]);
   if(path[0]==='drafts'){
-   if(!path[1]){if(request.method==='POST'){const input:any=await request.json();insist(input.kind!=='original','Custom stories are coming later. Choose an established story.');return json(await createDraft(env,input),201);}return json(await rows(env,'SELECT id,title,brief_revision,latest_version,published_version,created_at,updated_at FROM drafts ORDER BY updated_at DESC'));}
+   if(!path[1]){if(request.method==='POST'){const input:any=await request.json();insist(input.kind!=='original','Custom stories are coming later. Choose an established story.');return json(await createDraft(env,input),201);}return json(await rows(env,'SELECT id,title,brief_revision,latest_version,published_version,visibility,share_token,created_at,updated_at FROM drafts WHERE user_id=? ORDER BY updated_at DESC',currentUser(env).id));}
    if(request.method==='GET')return json(path[2]==='jobs'?await latestJob(env,path[1]):path[2]==='readiness'?await draftReadiness(env,path[1]):await getDraft(env,path[1]));
-   const input:any=await request.json();input.draftId=path[1];
+   if(request.method==='DELETE'&&path[2]==='share')return json(await revokeShare(env,path[1]));
+   const input:any=await request.json().catch(()=>({}));input.draftId=path[1];
+   if(path[2]==='share')return json(await enableShare(env,path[1]));
+   if(path[2]==='unshare')return json(await revokeShare(env,path[1]));
    if(path[2]==='retry-edit')return json(await retryEdit(env,input),202);
    if(path[2]==='jobs')return json(await enqueueJob(env,input),202);
    if(backgroundReady(env))insist(!await activeJob(env,input.draftId),'This story has a background job in progress. Wait for it to finish.',409);
-   if(path[2]==='generate')return await generateCheckpoint(env,input);
-   if(path[2]==='inspect')return json(await inspectFrames(env,input));
-   if(path[2]==='narrate'){const v=await getVersion(env,input.versionId);insist(v.draft_id===input.draftId,'Version belongs to another story.');return json(await narrate(env,{versionId:v.id,count:2}));}
+   if(path[2]==='generate')return await generateCheckpoint({...env,usageDraftId:input.draftId},input);
+   if(path[2]==='inspect')return json(await inspectFrames({...env,usageDraftId:input.draftId},input));
+   if(path[2]==='narrate'){const v=await getVersion(env,input.versionId);insist(v.draft_id===input.draftId,'Version belongs to another story.');return json(await narrate({...env,usageDraftId:input.draftId},{versionId:v.id,count:2}));}
    if(path[2]==='workshop')return json(await studioAction(env,input));
    if(path[2]==='brief')return json(await saveBrief(env,input));
    if(path[2]==='feedback')return json(await addFeedback(env,input));

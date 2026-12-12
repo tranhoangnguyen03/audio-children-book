@@ -68,4 +68,4 @@ figure { position:relative; margin:0; background:#c8d2ba; overflow:hidden; borde
 
 #count { flex-shrink:0; white-space:nowrap; margin-left:8px; }
 
-.parent-nav{text-align:right;padding-top:14px;font:14px system-ui,sans-serif}.parent-nav a{color:var(--green);text-underline-offset:4px}
+.parent-nav{display:flex;justify-content:flex-end;align-items:center;gap:14px;padding-top:14px;font:14px system-ui,sans-serif}.parent-nav a{color:var(--green);text-underline-offset:4px}.link-btn{min-height:36px;padding:4px 8px;color:var(--muted);font-weight:500}.link-btn:hover{color:var(--ink)}.onboarding{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:28px;max-width:620px;box-shadow:0 8px 24px #5a4f3414}.onboarding h2{margin:6px 0 14px;font:normal 28px/1.2 Georgia,serif}.onboarding-steps{margin:0 0 22px;padding-left:22px;display:grid;gap:8px;font:16px/1.5 system-ui,sans-serif}

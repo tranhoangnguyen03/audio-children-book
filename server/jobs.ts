@@ -9,7 +9,7 @@ export const backgroundReady=(env:any)=>env.STUDIO_BACKGROUND_JOBS==='true'&&!!e
 const decode=(row:any)=>row?{...row,request:JSON.parse(row.request),state:JSON.parse(row.state)}:null;
 export const activeJob=async(env:any,draftId:string)=>decode(await one(env,"SELECT * FROM studio_jobs WHERE draft_id=? AND status IN ('queued','running') ORDER BY created_at DESC LIMIT 1",draftId));
 export async function jobStatus(env:any,id:string){const j=decode(await one(env,'SELECT * FROM studio_jobs WHERE id=?',id));insist(j,'Job not found.',404);const d=await getDraft(env,j.draft_id);return {id:j.id,draftId:j.draft_id,status:j.status,state:{...j.state,frames:undefined,outputs:undefined,completedPages:Object.keys(j.state.outputs||{}).map(Number)},error:j.error,stage:j.request.stage,page:j.request.page,startedAt:j.created_at,updatedAt:j.updated_at,progress:d.brief.runtime?.id===j.id+':'+j.state.round?d.brief.runtime.progress:null};}
-export async function latestJob(env:any,draftId:string){const j=await one(env,"SELECT id FROM studio_jobs WHERE draft_id=? ORDER BY CASE WHEN status IN ('queued','running') THEN 0 ELSE 1 END, created_at DESC LIMIT 1",draftId);return j?jobStatus(env,j.id):null;}
+export async function latestJob(env:any,draftId:string){await getDraft(env,draftId);const j=await one(env,"SELECT id FROM studio_jobs WHERE draft_id=? ORDER BY CASE WHEN status IN ('queued','running') THEN 0 ELSE 1 END, created_at DESC LIMIT 1",draftId);return j?jobStatus(env,j.id):null;}
 export async function enqueueJob(env:any,input:any){
  insist(backgroundReady(env),'The background worker is not enabled yet.',503);
  const existing=await activeJob(env,input.draftId);if(existing){if(input.stage==='edit'||input.stage==='story'&&input.message?.trim())insist(existing.id===input.requestId,'Another request is already running. Your new comment has not been submitted.',409);return jobStatus(env,existing.id);}
@@ -57,20 +57,22 @@ export async function workerAction(env:any,action:string,input:any){
  };
  if(state.retryAt&&Date.now()<state.retryAt)return {waiting:true};
  delete state.retryAt;
+ const ownerRow=await one(env,'SELECT user_id FROM drafts WHERE id=?',j.draft_id);
+ const wEnv={...env,isWorker:true,usageUserId:ownerRow?.user_id||'admin',usageDraftId:j.draft_id,usageJobId:j.id};
  try{
-  let d=await getDraft(env,j.draft_id);
-  if(state.phase.startsWith('storyboard_'))return await advanceStoryRevision(env,j,save);
-  if(state.phase.startsWith('edit_'))return await advanceEdit(env,j,input,save);
+  let d=await getDraft(wEnv,j.draft_id);
+  if(state.phase.startsWith('storyboard_'))return await advanceStoryRevision(wEnv,j,save);
+  if(state.phase.startsWith('edit_'))return await advanceEdit(wEnv,j,input,save);
   if(state.phase==='generate'){
    const prior=d.brief.runtime;
    // A worker restart may follow a successful save whose HTTP response was lost.
    if(!(prior?.id===runId&&['complete','needs_input'].includes(prior.status))){
     if(prior?.status==='running'&&Date.now()-Date.parse(prior.updatedAt||prior.startedAt)<330000)return {waiting:true};
-    const response=await generateCheckpoint(env,{...request,draftId:j.draft_id,briefRevision:prior?.id===runId?d.brief_revision:state.round===0?request.briefRevision:d.brief_revision,message:state.message,frames:state.frames||undefined,resume:prior?.id===runId||request.resume===true,backgroundJobId:runId});
+    const response=await generateCheckpoint(wEnv,{...request,draftId:j.draft_id,briefRevision:prior?.id===runId?d.brief_revision:state.round===0?request.briefRevision:d.brief_revision,message:state.message,frames:state.frames||undefined,resume:prior?.id===runId||request.resume===true,backgroundJobId:runId});
     const reader=response.body!.getReader(),decoder=new TextDecoder();let buffer='',failure:any=null;
     const consume=(line:string)=>{if(!line.trim())return;const event=JSON.parse(line);if(event.type==='error')failure=event;};
     while(true){const r=await reader.read();if(r.done)break;buffer+=decoder.decode(r.value,{stream:true});let end;while((end=buffer.indexOf('\n'))>=0){consume(buffer.slice(0,end));buffer=buffer.slice(end+1);}}if(buffer.trim())consume(buffer);
-    if(failure)throw new ModelError(failure.errorCode,failure.message,0,0,failure.providerStatus);d=await getDraft(env,j.draft_id);
+    if(failure)throw new ModelError(failure.errorCode,failure.message,0,0,failure.providerStatus);d=await getDraft(wEnv,j.draft_id);
    }
    if(d.brief.runtime?.status==='needs_input')return save('complete');
    state.versionId=d.latest_version;
@@ -80,18 +82,18 @@ export async function workerAction(env:any,action:string,input:any){
    const visual=d.brief.studio?.visual;
    if(visual?.qa?.jobId!==runId&&!(request.reuse&&state.round===0&&visual?.qa?.status==='passed')){
     if(!input.frames)return {needsFrames:true,story:visual.prototypeStory};
-    d=await inspectFrames(env,{draftId:d.id,briefRevision:d.brief_revision,stage:'style',frames:input.frames,backgroundJobId:runId});
+    d=await inspectFrames(wEnv,{draftId:d.id,briefRevision:d.brief_revision,stage:'style',frames:input.frames,backgroundJobId:runId});
    }
    const qa=d.brief.studio.visual.qa;
    if(qa.status==='passed'||state.round>=2){state.phase='done';}
    else{state.round++;state.phase='generate';state.message='Correct these issues from the rendered illustration review without changing approved narration: '+qa.issues.join('; ');state.frames=input.frames;}
   }
   if(state.phase==='narration'){
-   const v=await getVersion(env,state.versionId),audio=await audioStatus(env,v);
+   const v=await getVersion(wEnv,state.versionId),audio=await audioStatus(wEnv,v);
    const relevant=request.stage==='edit'?audio.parts.filter((p:any)=>(state.audioHashes||[]).includes(p.hash)):audio.parts;
    const missing=new Set(audio.missing.map((p:any)=>p.hash));
    state.audio={ready:relevant.filter((p:any)=>!missing.has(p.hash)).length,total:relevant.length};
-   if(state.audio.ready<state.audio.total){await narrate(env,{versionId:v.id,count:2,...(request.stage==='edit'?{hashes:state.audioHashes}:{})});const after=await audioStatus(env,v),missingAfter=new Set(after.missing.map((p:any)=>p.hash));state.audio.ready=relevant.filter((p:any)=>!missingAfter.has(p.hash)).length;}
+   if(state.audio.ready<state.audio.total){await narrate(wEnv,{versionId:v.id,count:2,...(request.stage==='edit'?{hashes:state.audioHashes}:{})});const after=await audioStatus(wEnv,v),missingAfter=new Set(after.missing.map((p:any)=>p.hash));state.audio.ready=relevant.filter((p:any)=>!missingAfter.has(p.hash)).length;}
    state.label='Saving changed narration · '+state.audio.ready+' of '+state.audio.total+' recordings';
    if(state.audio.ready===state.audio.total){state.phase='done';state.label='Ready for your review';}
   }

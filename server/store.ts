@@ -1,19 +1,23 @@
+import {randomBytes} from 'node:crypto';
 import {establishedDefaults} from '../public/established.js';
 import {Problem,insist,text,validateStory,passages,audioHash,VOICE} from './story';
+import {recordUsage} from './auth';
 const now=()=>new Date().toISOString();
 const id=()=>crypto.randomUUID();
+export const currentUser=(env:any)=>env?.user||{id:'admin',username:'bamemeo',role:'admin'};
+export const isWorker=(env:any)=>env?.isWorker===true;
 export const rows=async(env:any,sql:string,...args:any[]) => (await env.DB.prepare(sql).bind(...args).all()).results;
 export const one=async(env:any,sql:string,...args:any[]) => env.DB.prepare(sql).bind(...args).first();
-export async function getVersion(env:any,versionId:string){const v=await one(env,'SELECT * FROM versions WHERE id=?',versionId);insist(v,'Version not found.',404);return {...v,story:JSON.parse(v.story),review:v.review?JSON.parse(v.review):null};}
+export async function getVersion(env:any,versionId:string){const v=await one(env,'SELECT v.*,d.user_id AS draft_owner FROM versions v JOIN drafts d ON d.id=v.draft_id WHERE v.id=?',versionId);insist(v&&(isWorker(env)||v.draft_owner===currentUser(env).id),'Version not found.',404);const {draft_owner,...row}=v;return {...row,story:JSON.parse(row.story),review:row.review?JSON.parse(row.review):null};}
 export async function getDraft(env:any,draftId:string){
- const d=await one(env,'SELECT * FROM drafts WHERE id=?',draftId);insist(d,'Draft not found.',404);
+ const d=await one(env,'SELECT * FROM drafts WHERE id=?',draftId);insist(d&&(isWorker(env)||d.user_id===currentUser(env).id),'Draft not found.',404);
  const versions=await rows(env,'SELECT id,number,brief_revision,notes,status,review,created_at FROM versions WHERE draft_id=? ORDER BY number DESC',draftId);
  return {...d,brief:JSON.parse(d.brief),versions:versions.map((v:any)=>({...v,review:v.review?JSON.parse(v.review):null})),feedback:await rows(env,'SELECT * FROM feedback WHERE draft_id=? ORDER BY created_at',draftId)};
 }
 export async function createDraft(env:any,input:any){
  const draftId=id(),date=now();const title=text(input.title,'Title',200);const defaults:any=input.kind==='traditional'?establishedDefaults(title):{};const brief={...defaults,idea:text(input.idea||defaults.idea,'Idea'),source:input.source||defaults.source||'',audience:input.audience||'A young child, reading with a parent',tone:input.tone||'Warm and lively',length:input.length||'4–7 pages',languages:['en','vi'],narration:'female',direction:input.direction||defaults.direction||''};
 
- await env.DB.prepare('INSERT INTO drafts (id,title,brief,created_at,updated_at) VALUES (?,?,?,?,?)').bind(draftId,title,JSON.stringify(brief),date,date).run();return getDraft(env,draftId);
+ await env.DB.prepare('INSERT INTO drafts (id,title,brief,user_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').bind(draftId,title,JSON.stringify(brief),currentUser(env).id,date,date).run();return getDraft(env,draftId);
 }
 export async function saveBrief(env:any,input:any){
  const d=await getDraft(env,input.draftId);insist(input.briefRevision===d.brief_revision,'The brief changed. Reload it before saving.',409);
@@ -28,13 +32,14 @@ export async function saveVersion(env:any,input:any){
   env.DB.prepare('INSERT INTO versions (id,draft_id,number,brief_revision,story,notes,created_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM drafts WHERE id=? AND latest_version IS ? AND brief_revision=?)').bind(versionId,d.id,number,d.brief_revision,JSON.stringify(story),text(input.notes||'First draft','Version notes',4000),date,d.id,d.latest_version,d.brief_revision),
   env.DB.prepare('UPDATE drafts SET latest_version=?,updated_at=? WHERE id=? AND EXISTS (SELECT 1 FROM versions WHERE id=?)').bind(versionId,date,d.id,versionId)
  ]);insist(result[0].meta.changes===1,'A newer version arrived. Read the draft again.',409);
+ await recordUsage(env,{userId:d.user_id||currentUser(env).id,draftId:d.id,jobId:env.usageJobId||null,kind:'version',units:1});
  return {draftId:d.id,versionId,number,previewPath:`/reader.html?preview=${versionId}`,message:'Saved as an unpublished version. Generate narration, inspect the preview, then record the review.'};
 }
 export async function audioStatus(env:any,v:any){
  const parts=await passages(v.story);const stored=new Set((await rows(env,'SELECT hash FROM narration')).map((r:any)=>r.hash));return {parts,total:parts.length,ready:parts.filter(p=>stored.has(p.hash)).length,missing:parts.filter(p=>!stored.has(p.hash))};
 }
 export async function draftReadiness(env:any,draftId:string){
- const d=await one(env,'SELECT id FROM drafts WHERE id=?',draftId);insist(d,'Draft not found.',404);
+ const d=await one(env,'SELECT id,user_id FROM drafts WHERE id=?',draftId);insist(d&&(isWorker(env)||d.user_id===currentUser(env).id),'Draft not found.',404);
  const [versions,narration]=await Promise.all([rows(env,'SELECT id,story FROM versions WHERE draft_id=? ORDER BY number DESC',draftId),rows(env,'SELECT hash FROM narration')]);
  const stored=new Set(narration.map((r:any)=>r.hash));const cache=new Map<string,string>();const result:Record<string,{ready:number;total:number;pageCount:number}>={};
  for(const v of versions as any[]){
@@ -61,6 +66,7 @@ export async function narrate(env:any,input:any){
   if(!response.ok)throw new Problem(502,`Narration provider returned ${response.status}. Completed recordings are saved; retry after resolving the provider error.`);
   const bytes=await response.arrayBuffer();await env.BUCKET.put('audio/'+part.hash+'.mp3',bytes,{httpMetadata:{contentType:'audio/mpeg'}});
   await env.DB.prepare('INSERT OR IGNORE INTO narration (hash,created_at) VALUES (?,?)').bind(part.hash,now()).run();
+  await recordUsage(env,{userId:env.usageUserId||currentUser(env).id,draftId:v.draft_id,jobId:env.usageJobId||null,kind:'tts',model:VOICE.model,outputChars:part.text.length,units:1});
  }));
  // Preserve the successful recording before reporting a failed sibling request.
  const failed=results.find(r=>r.status==='rejected');if(failed?.status==='rejected')throw failed.reason;
@@ -82,12 +88,43 @@ export async function addFeedback(env:any,input:any){
  if(versionId)ops.push(env.DB.prepare("UPDATE versions SET status='changes_requested' WHERE id=?").bind(versionId));await env.DB.batch(ops);return getDraft(env,d.id);
 }
 export async function approve(env:any,input:any){
- const result=await env.DB.prepare("UPDATE drafts SET published_version=?,updated_at=? WHERE id=? AND EXISTS (SELECT 1 FROM versions v WHERE v.id=? AND v.draft_id=drafts.id AND v.status='ready')").bind(input.versionId,now(),input.draftId,input.versionId).run();
+ const d=await getDraft(env,input.draftId);
+ const result=await env.DB.prepare("UPDATE drafts SET published_version=?,updated_at=? WHERE id=? AND EXISTS (SELECT 1 FROM versions v WHERE v.id=? AND v.draft_id=drafts.id AND v.status='ready')").bind(input.versionId,now(),d.id,input.versionId).run();
  insist(result.meta.changes===1,'Complete the review for this version before adding it to the library.',409);return {publishedVersion:input.versionId,libraryPath:'/index.html'};
 }
 export async function unpublish(env:any,input:any){
- const result=await env.DB.prepare('UPDATE drafts SET published_version=NULL,updated_at=? WHERE id=? AND published_version IS NOT NULL').bind(now(),input.draftId).run();
+ const d=await getDraft(env,input.draftId);
+ const result=await env.DB.prepare('UPDATE drafts SET published_version=NULL,updated_at=? WHERE id=? AND published_version IS NOT NULL').bind(now(),d.id).run();
  insist(result.meta.changes===1,'This story is not currently on the bookshelf.',409);return {publishedVersion:null,libraryPath:'/index.html'};
+}
+export async function enableShare(env:any,draftId:string){
+ const d=await getDraft(env,draftId);
+ insist(d.published_version,'Publish a version before sharing this book.',409);
+ const shareToken=d.share_token||randomBytes(18).toString('base64url');
+ const visibility=d.visibility==='public'?'public':'unlisted';
+ await env.DB.prepare('UPDATE drafts SET visibility=?,share_token=?,updated_at=? WHERE id=?').bind(visibility,shareToken,now(),d.id).run();
+ return {visibility,shareToken,sharePath:`/reader.html?share=${shareToken}`};
+}
+export async function revokeShare(env:any,draftId:string){
+ const d=await getDraft(env,draftId);
+ await env.DB.prepare("UPDATE drafts SET visibility='private',share_token=NULL,updated_at=? WHERE id=?").bind(now(),d.id).run();
+ return {visibility:'private',shareToken:null};
+}
+export async function getSharedStory(env:any,token:string){
+ const clean=String(token||'').trim();insist(clean,'Shared story not found.',404);
+ const d=await one(env,"SELECT id,published_version FROM drafts WHERE share_token=? AND visibility IN ('unlisted','public') AND published_version IS NOT NULL",clean);
+ insist(d,'Shared story not found.',404);
+ const v=await one(env,'SELECT * FROM versions WHERE id=?',d.published_version);insist(v,'Shared story not found.',404);
+ const story=JSON.parse(v.story);const parts=await passages(story);const audioFiles:any={};
+ for(const p of parts)audioFiles[`${p.language}-${p.page}-${p.beat}`]=`/api/shared/${encodeURIComponent(clean)}/audio/${p.hash}.mp3`;
+ return {...story,id:v.draft_id,version:v.id,versionNumber:v.number,scene:story.renderer==='little-red'?'/stories/little-red/scene.js':'/paper-layers.js',audio:'/',audioFiles};
+}
+export async function sharedAudioAllowed(env:any,token:string,hash:string){
+ const clean=String(token||'').trim();if(!clean||!/^[0-9a-f]{64}$/.test(hash))return false;
+ const d=await one(env,"SELECT published_version FROM drafts WHERE share_token=? AND visibility IN ('unlisted','public') AND published_version IS NOT NULL",clean);
+ if(!d)return false;
+ const v=await one(env,'SELECT story FROM versions WHERE id=?',d.published_version);if(!v)return false;
+ return (await passages(JSON.parse(v.story))).some((p:any)=>p.hash===hash);
 }
 export async function storyPackage(env:any,v:any){
  const parts=await passages(v.story);const audioFiles:any={};for(const p of parts)audioFiles[`${p.language}-${p.page}-${p.beat}`]=`/api/audio/${p.hash}.mp3`;

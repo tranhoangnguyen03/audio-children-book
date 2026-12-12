@@ -18,8 +18,9 @@
     "selfhost:import": "node --env-file=.env selfhost/archive.mjs import",
     "backup": "node --env-file=.env selfhost/r2-backup.mjs backup",
     "selfhost:backup": "node --env-file=.env selfhost/r2-backup.mjs backup",
+    "admin": "node --env-file=.env selfhost/admin.mjs",
     "test": "node tests/batches.mjs && node tests/paper-layers.mjs && node tests/workflow.mjs",
-    "test:selfhost": "node tests/selfhost.mjs && node tests/backup.mjs"
+    "test:selfhost": "node tests/selfhost.mjs && node tests/multi-tenant.mjs && node tests/backup.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.19.19",

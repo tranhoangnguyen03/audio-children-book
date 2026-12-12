@@ -16,7 +16,16 @@ export const ui = {
     count: count => count === 1 ? '1 story' : count + ' stories',
     pages: count => count + ' pages',
     progress: (page, total) => 'Page ' + page + ' of ' + total,
-    continuePage: page => 'Continue from page ' + page
+    continuePage: page => 'Continue from page ' + page,
+    signOut: 'Sign out',
+    onboardingEyebrow: 'Welcome to Papercraft Studio',
+    onboardingTitle: 'Create your first bilingual storybook',
+    onboardingSteps: [
+      'Choose a familiar folk or family story in English or Vietnamese.',
+      'Review the bilingual script, scene actions, and cut-paper animations step by step.',
+      'Publish your chosen version and read or listen together on any device.'
+    ],
+    onboardingCta: 'Create your first story'
   },
   vi: {
     shelf:'Tủ sách của bé', library:'Tủ sách', parentWorkspace:'Góc phụ huynh', choose:'Chọn một câu chuyện',
@@ -35,6 +44,15 @@ export const ui = {
     count: count => count + ' truyện',
     pages: count => count + ' trang',
     progress: (page, total) => 'Trang ' + page + ' / ' + total,
-    continuePage: page => 'Đọc tiếp từ trang ' + page
+    continuePage: page => 'Đọc tiếp từ trang ' + page,
+    signOut: 'Đăng xuất',
+    onboardingEyebrow: 'Chào mừng đến với Papercraft Studio',
+    onboardingTitle: 'Tạo cuốn truyện song ngữ đầu tiên',
+    onboardingSteps: [
+      'Chọn một câu chuyện quen thuộc bằng tiếng Anh hoặc tiếng Việt.',
+      'Duyệt lời kể song ngữ, cảnh diễn và hoạt ảnh cắt giấy theo từng bước.',
+      'Xuất bản phiên bản ưng ý để đọc và nghe cùng bé trên mọi thiết bị.'
+    ],
+    onboardingCta: 'Tạo truyện đầu tiên'
   }
 };

@@ -4,7 +4,10 @@ import {ui} from './ui.js';
 const $ = id => document.getElementById(id);
 let language = preferredLanguage();
 let favoritesOnly = false;
-const catalog = await loadCatalog().catch(() => null);
+const [catalog, me] = await Promise.all([
+  loadCatalog().catch(() => null),
+  fetch('/api/me').then(r => r.ok ? r.json() : null).catch(() => null)
+]);
 const coverCanvases = new Map();
 const sceneModules = new Map();
 
@@ -47,6 +50,12 @@ function render() {
   document.title = text.shelf;
   $('shelf-name').textContent = text.shelf;
   $('parent-workspace').textContent = text.parentWorkspace;
+  if (me) {
+    $('user-badge').textContent = me.username;
+    $('user-badge').hidden = false;
+    $('logout-btn').textContent = text.signOut;
+    $('logout-btn').hidden = false;
+  }
   $('choose').textContent = text.choose;
   $('all').textContent = text.all;
   $('favorites').textContent = text.favorites;
@@ -57,9 +66,34 @@ function render() {
   document.querySelector('.language-switch').setAttribute('aria-label', text.language);
   document.querySelector('.shelf-filters').setAttribute('aria-label', language === 'vi' ? 'Lọc truyện' : 'Filter stories');
   const entries = (catalog?.stories || []).filter(entry => !favoritesOnly || readPreference('favorite:' + entry.id, false));
+  const showOnboarding = Boolean(catalog && catalog.stories.length === 0 && !favoritesOnly);
+  const onboarding = $('onboarding');
+  if (showOnboarding) {
+    onboarding.hidden = false;
+    onboarding.replaceChildren();
+    const eyebrow = document.createElement('p');
+    eyebrow.className = 'muted';
+    eyebrow.textContent = text.onboardingEyebrow;
+    const h2 = document.createElement('h2');
+    h2.textContent = text.onboardingTitle;
+    const list = document.createElement('ol');
+    list.className = 'onboarding-steps';
+    for (const stepText of text.onboardingSteps) {
+      const li = document.createElement('li');
+      li.textContent = stepText;
+      list.append(li);
+    }
+    const cta = document.createElement('a');
+    cta.className = 'primary';
+    cta.href = '/studio.html';
+    cta.textContent = text.onboardingCta;
+    onboarding.append(eyebrow, h2, list, cta);
+  } else {
+    onboarding.hidden = true;
+  }
   $('story-count').textContent = text.count(entries.length);
-  $('shelf-status').textContent = !catalog ? text.shelfError : entries.length ? '' : text.empty;
-  $('shelf-status').hidden = Boolean(catalog && entries.length);
+  $('shelf-status').textContent = !catalog ? text.shelfError : entries.length || showOnboarding ? '' : text.empty;
+  $('shelf-status').hidden = Boolean((catalog && entries.length) || showOnboarding);
   $('books').replaceChildren();
   for (const entry of entries) {
     const progress = readPreference('progress:' + entry.id, null);
@@ -114,6 +148,9 @@ $('english').onclick = () => changeLanguage('en');
 $('vietnamese').onclick = () => changeLanguage('vi');
 $('all').onclick = () => { favoritesOnly = false; render(); };
 $('favorites').onclick = () => { favoritesOnly = true; render(); };
+$('logout-btn').onclick = () => {
+  fetch('/logout', { method: 'POST', headers: { Accept: 'application/json' } }).then(() => { location.href = '/login'; }).catch(() => {});
+};
 window.addEventListener('pageshow', render);
 window.addEventListener('storage', render);
 render();

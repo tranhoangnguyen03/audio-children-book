@@ -26,9 +26,9 @@ async function mcp(name,args){const response=await fetch(origin+'/mcp',{method:'
 try{
  await start();assert.equal((await fetch(origin+'/api/drafts')).status,401);
  const unauthStudio=await fetch(origin+'/studio.html');assert.equal(unauthStudio.status,401);assert.equal(unauthStudio.headers.get('www-authenticate'),null);
- const badLogin=await fetch(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({password:'wrong-password-1234',next:'/studio.html'})});
+ const badLogin=await fetch(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({identifier:'nguyen',password:'wrong-password-1234',next:'/studio.html'})});
  assert.equal(badLogin.status,401);
- const goodLogin=await fetch(origin+'/login',{method:'POST',redirect:'manual',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({password,next:'/studio.html'})});
+ const goodLogin=await fetch(origin+'/login',{method:'POST',redirect:'manual',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({identifier:'nguyen',password,next:'/studio.html'})});
  assert.equal(goodLogin.status,303);const cookie=goodLogin.headers.get('set-cookie')?.split(';')[0];assert.ok(cookie?.startsWith('papercraft_session='));
  assert.equal((await fetch(origin+'/studio.html',{headers:{Cookie:cookie}})).status,200);
  assert.equal((await fetch(origin+'/studio.html',{headers:{Authorization:auth}})).status,200);
@@ -38,8 +38,8 @@ try{
  const sendHost=(method,path,headers,body='')=>new Promise((resolve,reject)=>{const r=httpRequest({hostname:'127.0.0.1',port,method,path,headers},res=>{res.resume();res.on('end',()=>resolve({status:res.statusCode,headers:res.headers}));});r.on('error',reject);r.end(body);});
  assert.equal((await sendHost('GET','/studio.html',{Host:'unknown.invalid'})).status,400);
  assert.equal((await sendHost('GET','/studio.html',{Host:'studio-alt.example'})).status,401);
- assert.equal((await sendHost('POST','/login',{Host:'studio-alt.example',Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},new URLSearchParams({password,next:'/studio.html'}).toString())).status,403);
- const altLogin=await sendHost('POST','/login',{Host:'studio-alt.example',Origin:'https://studio-alt.example','Content-Type':'application/x-www-form-urlencoded'},new URLSearchParams({password,next:'/studio.html'}).toString());
+ assert.equal((await sendHost('POST','/login',{Host:'studio-alt.example',Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},new URLSearchParams({identifier:'nguyen',password,next:'/studio.html'}).toString())).status,403);
+ const altLogin=await sendHost('POST','/login',{Host:'studio-alt.example',Origin:'https://studio-alt.example','Content-Type':'application/x-www-form-urlencoded'},new URLSearchParams({identifier:'nguyen',password,next:'/studio.html'}).toString());
  assert.equal(altLogin.status,303);assert.ok(altLogin.headers['set-cookie']?.some(c=>c.includes('; Secure')));
  const forbidden=await fetch(origin+'/api/drafts',{method:'POST',headers:{Authorization:auth,'Content-Type':'application/json',Origin:'https://wrong.invalid'},body:'{}'});assert.equal(forbidden.status,403);
  const draft=await api('drafts',{kind:'traditional',title:'Self-host fixture',idea:'Existing sample used only for portability checks.'});

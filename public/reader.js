@@ -16,7 +16,9 @@ let frame = 0;
 let story, entry, audioURL, scene;
 const warmedClips = new Map();
 let completed = false;
-const previewId = new URLSearchParams(location.search).get('preview');
+const params = new URLSearchParams(location.search);
+const previewId = params.get('preview');
+const shareToken = params.get('share');
 
 function saveProgress() {
   if (previewId) return;
@@ -231,8 +233,11 @@ try {
   let loaded;
   if (previewId) {
     loaded = await loadPreview(previewId);
+  } else if (shareToken) {
+    loaded = await loadStory({package: '/api/shared/' + encodeURIComponent(shareToken)});
+    $('shelf-link').hidden = true;
   } else {
-    const requested = new URLSearchParams(location.search).get('story');
+    const requested = params.get('story');
     if (!requested) throw new Error('Story not specified');
     try {
       loaded = await loadStory({package: '/api/stories/' + encodeURIComponent(requested)});

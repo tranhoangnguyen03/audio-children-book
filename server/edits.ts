@@ -1,6 +1,7 @@
 import {Problem,insist,text,validateStory,passages} from './story';
 import {modelJSON} from './model';
 import {one,getDraft,getVersion} from './store';
+import {recordUsage} from './auth';
 import {checkQuotes,scriptsFor} from './runtime';
 import {batchPlan} from '../public/batches.js';
 
@@ -195,5 +196,6 @@ export async function advanceEdit(env:any,j:any,input:any,save:(status?:string,e
   env.DB.prepare('INSERT INTO versions (id,draft_id,number,brief_revision,story,notes,created_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM drafts WHERE id=? AND latest_version=? AND brief_revision=?) AND EXISTS (SELECT 1 FROM studio_jobs WHERE id=? AND lease_token=? AND lease_until>?)').bind(j.id,d.id,number,revision,JSON.stringify(valid),state.plan.summary,date,d.id,base.id,current.brief_revision,j.id,j.lease_token,Date.now()),
   env.DB.prepare('UPDATE drafts SET latest_version=?,brief=?,brief_revision=?,updated_at=? WHERE id=? AND latest_version=? AND brief_revision=? AND EXISTS (SELECT 1 FROM versions WHERE id=?)').bind(j.id,JSON.stringify(brief),revision,date,d.id,base.id,current.brief_revision,j.id)
  ]);insist(writes[0].meta.changes===1&&writes[1].meta.changes===1,'Edit save conflicted with another update.',409);
+ await recordUsage(env,{userId:env.usageUserId||d.user_id,draftId:d.id,jobId:j.id,kind:'version',units:1,model:j.id});
  state.versionId=j.id;const oldHashes=new Set((await passages(base.story)).map(p=>p.hash));state.audioHashes=(await passages(valid)).filter(p=>!oldHashes.has(p.hash)).map(p=>p.hash);state.phase='narration';delete state.outputs;state.label='Saving changed narration';return save();
 }
