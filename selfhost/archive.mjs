@@ -27,7 +27,8 @@ export function importArchive(source,target){
  if(bundle.format!=='papercraft-workspace'||![1,2].includes(bundle.version)||!bundle.tables||!Array.isArray(bundle.audio))throw Error('Unsupported archive');
  const expectedTables=bundle.version===2?tables:requiredTables;
  for(const table of expectedTables)if(!Array.isArray(bundle.tables[table]))throw Error('Missing table '+table);
- const importTables=tables.filter(t=>Array.isArray(bundle.tables[t]));
+ if(Object.keys(bundle.tables).some(t=>!expectedTables.includes(t)))throw Error('Unexpected table in archive');
+ const importTables=expectedTables;
  const audio=new Map();for(const entry of bundle.audio){if(!validHash(entry.hash)||audio.has(entry.hash))throw Error('Invalid or duplicate audio entry');const bytes=readFileSync(join(source,'audio',entry.hash+'.mp3'));if(bytes.length!==entry.size||digest(bytes)!==entry.sha256)throw Error('Audio checksum failed: '+entry.hash);audio.set(entry.hash,bytes);}
  for(const row of bundle.tables.narration)if(!audio.has(row.hash))throw Error('Missing cached recording: '+row.hash);
  const out=destination(target);let store;

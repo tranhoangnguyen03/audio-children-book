@@ -102,31 +102,38 @@ function collectAudioPaths(story, packagePathname) {
   return paths;
 }
 
-async function warmShellAndCatalog(signal, ownerId) {
+async function warmShellAndCatalog(signal, ownerId, isStale = () => signal?.aborted) {
   const shell = await caches.open(SHELL_CACHE);
   for (const path of ['/index.html', '/reader.html']) {
-    if (signal.aborted) return;
+    if (signal.aborted || isStale()) return;
     if (!(await shell.match(path))) {
       const res = await fetch(path, { credentials: 'same-origin', signal });
       if (res.status === 401) await handleUnauthorized();
       if (!res.ok || res.redirected) throw new Error('Could not save offline reader shell.');
+      if (isStale()) return;
       await shell.put(path, res);
     }
   }
   const data = await caches.open(DATA_CACHE);
   for (const apiPath of ['/api/catalog', '/api/me']) {
-    if (signal.aborted) return;
+    if (signal.aborted || isStale()) return;
     const key = '/_sw/u/' + encodeURIComponent(ownerId) + apiPath;
     try {
       const res = await fetch(apiPath, { credentials: 'same-origin', signal });
       if (res.status === 401) await handleUnauthorized();
       const resOwner = res.headers.get('X-Papercraft-User');
       if (res.ok && !res.redirected && resOwner && resOwner === ownerId) {
+        if (isStale()) return;
         await data.put(key, res);
+        if (isStale()) {
+          await caches.delete(DATA_CACHE).catch(() => {});
+          return;
+        }
       }
     } catch (err) {
       if (err?.message === 'Authentication required.') throw err;
     }
+    if (isStale()) return;
     if (apiPath === '/api/catalog' && !(await data.match(key))) {
       throw new Error('Could not save offline bookshelf.');
     }
@@ -139,6 +146,25 @@ function cancelStoryDownload(storyId) {
     prev.controller.abort();
     activeDownloads.delete(storyId);
   }
+}
+
+export function cancelAllDownloads() {
+  opCounter++;
+  for (const id of [...activeDownloads.keys()]) cancelStoryDownload(id);
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', event => {
+    if (
+      event.key === null ||
+      event.key === 'paperbooks:loggedOutAt' ||
+      event.key === 'paperbooks:loggingOut' ||
+      event.key === 'paperbooks:signedOutClean' ||
+      event.key === 'paperbooks:owner'
+    ) {
+      cancelAllDownloads();
+    }
+  });
 }
 
 function withStoryLock(storyId, fn) {
@@ -154,20 +180,37 @@ async function handleUnauthorized() {
 
 export async function cacheFavoriteStory(entry, onProgress = () => {}) {
   if (!('caches' in window)) return null;
-  const ownerId = activeOwner || readPreference('owner', null) || 'admin';
+  const ownerId = activeOwner || readPreference('owner', null);
+  if (!ownerId) return null;
+  const startLoggedOutAt = Number(readPreference('loggedOutAt', 0)) || scopeLoggedOutAt;
   cancelStoryDownload(entry.id);
   const controller = new AbortController();
   const token = ++opCounter;
   activeDownloads.set(entry.id, { controller, token });
-  const isStale = () => controller.signal.aborted || activeDownloads.get(entry.id)?.token !== token || !readPreference('favorite:' + entry.id, false);
+  const isStale = () => {
+    const currentOwner = readPreference('owner', null);
+    const currentLoggedOutAt = Number(readPreference('loggedOutAt', 0)) || 0;
+    const inflightLogout = Number(readPreference('loggingOut', 0)) || 0;
+    return (
+      controller.signal.aborted ||
+      activeDownloads.get(entry.id)?.token !== token ||
+      !readPreference('favorite:' + entry.id, false) ||
+      (activeOwner && activeOwner !== ownerId) ||
+      currentOwner !== ownerId ||
+      currentLoggedOutAt !== startLoggedOutAt ||
+      readPreference('signedOutClean', false) === true ||
+      (inflightLogout > 0 && Date.now() - inflightLogout < 15000)
+    );
+  };
   let tmpBucket = null, targetBucket = null, committed = false;
 
   try {
+    if (isStale()) return null;
     if (!persistRequested && navigator.storage?.persist) {
       persistRequested = true;
       navigator.storage.persist().catch(() => {});
     }
-    await warmShellAndCatalog(controller.signal, ownerId);
+    await warmShellAndCatalog(controller.signal, ownerId, isStale);
     if (isStale()) return null;
 
     const packagePath = new URL(entry.package, location.origin).pathname;
@@ -229,8 +272,11 @@ export async function cacheFavoriteStory(entry, onProgress = () => {}) {
     // Publish into the searchable bucket ONLY once package + all MP3 clips + /_ready sentinel are complete.
     targetBucket = storyBucketName(ownerId, entry.id, actualVersion);
     const meta = await withStoryLock(entry.id, async () => {
+      if (isStale()) return null;
       const finalCache = await caches.open(targetBucket);
-      if (await finalCache.match('/_ready')) {
+      const wasReady = Boolean(await finalCache.match('/_ready'));
+      if (wasReady) {
+        if (isStale()) return null;
         committed = true;
       } else {
         try {
@@ -242,13 +288,20 @@ export async function cacheFavoriteStory(entry, onProgress = () => {}) {
           }
           if (isStale()) return null;
           await finalCache.put('/_ready', new Response('1'));
-          if (isStale()) return null;
+          if (isStale()) {
+            await caches.delete(targetBucket).catch(() => {});
+            return null;
+          }
           committed = true;
         } finally {
-          if (!committed && !(await finalCache.match('/_ready'))) {
+          if (!committed && !wasReady) {
             await caches.delete(targetBucket).catch(() => {});
           }
         }
+      }
+      if (isStale()) {
+        if (!wasReady) await caches.delete(targetBucket).catch(() => {});
+        return null;
       }
       const nextMeta = { ownerId, version: actualVersion, audioCount: total, cachedAt: Date.now() };
       writePreference('offline:' + entry.id, nextMeta);
@@ -258,6 +311,11 @@ export async function cacheFavoriteStory(entry, onProgress = () => {}) {
           .filter(k => (k.startsWith(existingPrefix) && k !== targetBucket) || k === STORY_PREFIX + entry.id)
           .map(k => caches.delete(k))
       );
+      if (isStale()) {
+        removePreference('offline:' + entry.id);
+        await caches.delete(targetBucket).catch(() => {});
+        return null;
+      }
       return nextMeta;
     });
     return meta;
@@ -289,7 +347,20 @@ export async function removeOfflineStory(storyId) {
 
 export async function syncFavoriteCaches(catalog, onEntryUpdate = () => {}) {
   if (!navigator.onLine || !catalog || !Array.isArray(catalog.stories) || !('caches' in window)) return;
-  const ownerId = activeOwner || readPreference('owner', null) || 'admin';
+  const ownerId = activeOwner || readPreference('owner', null);
+  if (!ownerId) return;
+  const startLoggedOutAt = Number(readPreference('loggedOutAt', 0)) || scopeLoggedOutAt;
+  const sessionChanged = () => {
+    const inflightLogout = Number(readPreference('loggingOut', 0)) || 0;
+    return (
+      (activeOwner && activeOwner !== ownerId) ||
+      readPreference('owner', null) !== ownerId ||
+      (Number(readPreference('loggedOutAt', 0)) || 0) !== startLoggedOutAt ||
+      readPreference('signedOutClean', false) === true ||
+      (inflightLogout > 0 && Date.now() - inflightLogout < 15000)
+    );
+  };
+  if (sessionChanged()) return;
   const liveIds = new Set(catalog.stories.map(entry => entry.id));
   const staleIds = new Set();
   try {
@@ -311,9 +382,11 @@ export async function syncFavoriteCaches(catalog, onEntryUpdate = () => {}) {
     }
   }
   for (const id of staleIds) {
+    if (sessionChanged()) return;
     await removeOfflineStory(id);
   }
   for (const entry of catalog.stories) {
+    if (sessionChanged()) return;
     if (!readPreference('favorite:' + entry.id, false)) continue;
     const meta = getOfflineMeta(entry.id);
     const bucket = storyBucketName(ownerId, entry.id, meta?.version || entry.version);
@@ -333,8 +406,7 @@ export async function syncFavoriteCaches(catalog, onEntryUpdate = () => {}) {
 }
 
 export async function clearOfflineData(clearUserPrefs = false) {
-  opCounter++;
-  for (const id of [...activeDownloads.keys()]) cancelStoryDownload(id);
+  cancelAllDownloads();
   try {
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const key = localStorage.key(i);

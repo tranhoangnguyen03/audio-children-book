@@ -1,6 +1,6 @@
 import {loadCatalog, loadStory, preferredLanguage, readPreference, writePreference, canSaveOnDevice} from './preferences.js';
 import {ui} from './ui.js';
-import {registerPWA, ensureAccountScope, isStoryOffline, cacheFavoriteStory, removeOfflineStory, syncFavoriteCaches, clearOfflineData, markLoggingOut, isExplicitSignOut, isIosSafariNotStandalone} from './offline.js';
+import {registerPWA, ensureAccountScope, isStoryOffline, cacheFavoriteStory, removeOfflineStory, syncFavoriteCaches, clearOfflineData, markLoggingOut, isExplicitSignOut, isIosSafariNotStandalone, cancelAllDownloads} from './offline.js';
 
 registerPWA();
 const $ = id => document.getElementById(id);
@@ -16,11 +16,13 @@ let ready = false;
 window.addEventListener('storage', event => {
   if (event.key === 'paperbooks:loggedOutAt') {
     signedOut = true;
+    cancelAllDownloads();
     $('books').replaceChildren();
     location.href = '/login';
     return;
   }
   if (event.key === 'paperbooks:owner') {
+    cancelAllDownloads();
     $('books').replaceChildren();
     if (!ready) {
       signedOut = true;
@@ -297,6 +299,7 @@ async function refreshIdentityOnReturn() {
   if (signedOut || meState.expired) return;
   if (isExplicitSignOut(sessionLoggedOutAt)) {
     signedOut = true;
+    cancelAllDownloads();
     $('books').replaceChildren();
     location.href = '/login';
     return;
@@ -306,6 +309,7 @@ async function refreshIdentityOnReturn() {
     .catch(() => null);
   if (check?.expired) {
     signedOut = true;
+    cancelAllDownloads();
     $('books').replaceChildren();
     if (!isExplicitSignOut(sessionLoggedOutAt)) await clearOfflineData(true);
     location.href = '/login';
@@ -313,6 +317,7 @@ async function refreshIdentityOnReturn() {
   }
   if (check?.user?.id && me?.id && check.user.id !== me.id) {
     signedOut = true;
+    cancelAllDownloads();
     $('books').replaceChildren();
     await ensureAccountScope(check.user.id);
     location.reload();
