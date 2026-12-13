@@ -35,6 +35,7 @@ const env = {
   STUDIO_API_KEY: 'fixture-only',
   STUDIO_MODEL: 'fixture-model',
   ELEVENLABS_API_KEY: '',
+  ELEVENLABS_API_KEY_2: '',
   FIXTURE_CALLS: join(temp, 'calls')
 };
 

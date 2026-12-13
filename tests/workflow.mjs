@@ -200,7 +200,22 @@ try{
  const before=[...audioCalls.values()].reduce((a,b)=>a+b,0);
  await api(`drafts/${audioDraft.id}/narrate`,'POST',{versionId:audioVersion.versionId});
  assert.equal([...audioCalls.values()].reduce((a,b)=>a+b,0),before,'A fully cached narration made a provider call');
- console.log('PASS: two concurrent page requests, ordered results, resume only failed work; two concurrent audio clips, saved successes and no duplicate/cached generation.');
+ // Verify ELEVENLABS_API_KEY_2 fallback when primary key returns 429/quota error.
+ const fbDraft=await call('create_story_draft',{title:'Fallback key test',idea:'Fallback key test.'});
+ const fbStory=structuredClone(story);fbStory.pages=[structuredClone(story.pages[0])];
+ fbStory.pages[0].passages.en=['Fallback key english line.'];fbStory.pages[0].passages.vi=['Câu thử khóa dự phòng.'];fbStory.pages[0].actions={en:[],vi:[]};
+ const fbVer=await call('save_story_version',{draftId:fbDraft.id,briefRevision:1,baseVersionId:null,story:fbStory});
+ const seenKeys=[];env.ELEVENLABS_API_KEY_2='fixture-fallback';
+ globalThis.fetch=async(_url,options)=>{
+  const k=options.headers['xi-api-key'];seenKeys.push(k);
+  if(k==='fixture-only')return new Response('',{status:429});
+  return new Response(new Uint8Array([4,5,6]),{headers:{'Content-Type':'audio/mpeg'}});
+ };
+ const fbRes=await api(`drafts/${fbDraft.id}/narrate`,'POST',{versionId:fbVer.versionId});
+ delete env.ELEVENLABS_API_KEY_2;
+ assert.equal(fbRes.status,200);assert.equal(fbRes.data.remaining,0);
+ assert.ok(seenKeys.includes('fixture-only')&&seenKeys.includes('fixture-fallback'),'Fallback key was not tried after primary failure');
+ console.log('PASS: two concurrent page requests, ordered results, resume only failed work; two concurrent audio clips, saved successes, fallback key and no duplicate/cached generation.');
 }finally{globalThis.fetch=realFetch;}
 
 // Queue submission returns before generation. A new worker can recover a saved result.
