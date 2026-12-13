@@ -1,6 +1,6 @@
 import {loadCatalog, loadStory, preferredLanguage, readPreference, writePreference, canSaveOnDevice} from './preferences.js';
 import {ui} from './ui.js';
-import {registerPWA, ensureAccountScope, isStoryOffline, cacheFavoriteStory, removeOfflineStory, syncFavoriteCaches, clearOfflineData, isIosSafariNotStandalone} from './offline.js';
+import {registerPWA, ensureAccountScope, isStoryOffline, cacheFavoriteStory, removeOfflineStory, syncFavoriteCaches, clearOfflineData, markLoggingOut, isExplicitSignOut, isIosSafariNotStandalone} from './offline.js';
 
 registerPWA();
 const $ = id => document.getElementById(id);
@@ -37,7 +37,7 @@ meState = await fetch('/api/me')
   .catch(() => ({ expired: false, user: null }));
 if (meState.expired) {
   signedOut = true;
-  await clearOfflineData(true);
+  if (!isExplicitSignOut(sessionLoggedOutAt)) await clearOfflineData(true);
   location.href = '/login';
 }
 me = meState.user;
@@ -46,7 +46,7 @@ if (me?.id && !signedOut) {
   sessionLoggedOutAt = readPreference('loggedOutAt', 0);
 }
 catalog = meState.expired || signedOut ? null : await loadCatalog().catch(() => null);
-if (!signedOut && readPreference('loggedOutAt', 0) > sessionLoggedOutAt) {
+if (!signedOut && isExplicitSignOut(sessionLoggedOutAt)) {
   signedOut = true;
   location.href = '/login';
 }
@@ -260,6 +260,7 @@ $('all').onclick = () => { favoritesOnly = false; render(); };
 $('favorites').onclick = () => { favoritesOnly = true; render(); };
 $('logout-btn').onclick = async () => {
   try {
+    markLoggingOut(true);
     const res = await fetch('/logout', { method: 'POST', headers: { Accept: 'application/json' } });
     if (!res.ok) throw new Error();
     signedOut = true;
@@ -267,6 +268,7 @@ $('logout-btn').onclick = async () => {
     await clearOfflineData(false);
     location.href = '/login';
   } catch {
+    markLoggingOut(false);
     $('shelf-status').textContent = ui[language].logoutFailed;
     $('shelf-status').hidden = false;
   }
@@ -275,7 +277,7 @@ window.addEventListener('online', render);
 window.addEventListener('offline', render);
 async function refreshIdentityOnReturn() {
   if (signedOut || meState.expired) return;
-  if (readPreference('loggedOutAt', 0) > sessionLoggedOutAt) {
+  if (isExplicitSignOut(sessionLoggedOutAt)) {
     signedOut = true;
     $('books').replaceChildren();
     location.href = '/login';
@@ -287,7 +289,7 @@ async function refreshIdentityOnReturn() {
   if (check?.expired) {
     signedOut = true;
     $('books').replaceChildren();
-    await clearOfflineData(true);
+    if (!isExplicitSignOut(sessionLoggedOutAt)) await clearOfflineData(true);
     location.href = '/login';
     return;
   }

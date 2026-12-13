@@ -1,6 +1,6 @@
 import {loadCatalog, loadStory, loadPreview, preferredLanguage, readPreference, writePreference, canSaveOnDevice} from './preferences.js';
 import {ui} from './ui.js';
-import {registerPWA, ensureAccountScope, clearOfflineData} from './offline.js';
+import {registerPWA, ensureAccountScope, clearOfflineData, isExplicitSignOut} from './offline.js';
 
 const $ = id => document.getElementById(id);
 const audio = $('narration');
@@ -28,7 +28,7 @@ let sessionLoggedOutAt = readPreference('loggedOutAt', 0);
 if (!isShare && !previewId) registerPWA();
 
 function saveProgress() {
-  if (previewId || skipProgressSave || signedOut) return;
+  if (previewId || isShare || skipProgressSave || signedOut) return;
   writePreference('progress:' + story.id, {
     version: story.version, page, beat, language, completed, updatedAt: Date.now()
   });
@@ -50,6 +50,7 @@ function updateMediaSession() {
 }
 
 function updateAudioControls(message) {
+  if (!story) return;
   const text = ui[language];
   $('listen').textContent = readAloud ? text.stop : text.readToMe;
   $('listen').setAttribute('aria-pressed', String(readAloud));
@@ -260,7 +261,7 @@ function draw(time) {
 async function recheckReaderIdentity() {
   if (isShare) return true;
   if (signedOut) return false;
-  if (readPreference('loggedOutAt', 0) > sessionLoggedOutAt) {
+  if (isExplicitSignOut(sessionLoggedOutAt)) {
     signedOut = true;
     skipProgressSave = true;
     stopReading();
@@ -280,7 +281,7 @@ async function recheckReaderIdentity() {
     cancelAnimationFrame(frame);
     $('leaf').hidden = true;
     $('words').textContent = '';
-    await clearOfflineData(true);
+    if (!isExplicitSignOut(sessionLoggedOutAt)) await clearOfflineData(true);
     location.href = '/login';
     return false;
   }
@@ -328,7 +329,7 @@ try {
     if (meState.expired) {
       signedOut = true;
       skipProgressSave = true;
-      await clearOfflineData(true);
+      if (!isExplicitSignOut(sessionLoggedOutAt)) await clearOfflineData(true);
       location.href = '/login';
       throw new Error('Authentication required');
     }
@@ -337,7 +338,7 @@ try {
       await ensureAccountScope(activeUserId);
       sessionLoggedOutAt = readPreference('loggedOutAt', 0);
     }
-    if (!signedOut && readPreference('loggedOutAt', 0) > sessionLoggedOutAt) {
+    if (!signedOut && isExplicitSignOut(sessionLoggedOutAt)) {
       signedOut = true;
       skipProgressSave = true;
       location.href = '/login';
@@ -371,7 +372,7 @@ try {
     document.body.prepend(banner);
   }
   const saved = readPreference('progress:' + story.id, null);
-  if (!previewId && saved && !saved.completed) {
+  if (!previewId && !isShare && saved && !saved.completed) {
     page = Number.isInteger(saved.page) ? Math.max(0, Math.min(saved.page, story.pages.length - 1)) : 0;
     beat = Number.isInteger(saved.beat) ? Math.max(0, Math.min(saved.beat, story.pages[page].passages[language].length - 1)) : 0;
   }

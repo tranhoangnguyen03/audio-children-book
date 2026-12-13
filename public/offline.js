@@ -49,6 +49,17 @@ async function syncSwOwner(userId) {
   } catch {}
 }
 
+export function markLoggingOut(active) {
+  if (active) writePreference('loggingOut', Date.now());
+  else removePreference('loggingOut');
+}
+
+export function isExplicitSignOut(sessionLoggedOutAt = 0) {
+  const at = Number(readPreference('loggedOutAt', 0)) || 0;
+  const inflight = Number(readPreference('loggingOut', 0)) || 0;
+  return at > sessionLoggedOutAt || (inflight > 0 && Date.now() - inflight < 15000);
+}
+
 export async function ensureAccountScope(userId) {
   if (!userId) return false;
   const previous = readPreference('owner', null);
@@ -59,6 +70,8 @@ export async function ensureAccountScope(userId) {
   }
   activeOwner = userId;
   writePreference('owner', userId);
+  removePreference('signedOutClean');
+  removePreference('loggingOut');
   await syncSwOwner(userId);
   return changed;
 }
@@ -280,12 +293,15 @@ export async function clearOfflineData(clearUserPrefs = false) {
       if (!key) continue;
       if (
         key.startsWith('paperbooks:offline:') ||
-        (clearUserPrefs && (key.startsWith('paperbooks:favorite:') || key.startsWith('paperbooks:progress:') || key === 'paperbooks:owner'))
+        key === 'paperbooks:loggingOut' ||
+        (clearUserPrefs && (key.startsWith('paperbooks:favorite:') || key.startsWith('paperbooks:progress:') || key === 'paperbooks:owner' || key === 'paperbooks:signedOutClean'))
       ) {
         localStorage.removeItem(key);
       }
     }
   } catch {}
+  if (!clearUserPrefs) writePreference('signedOutClean', true);
+  writePreference('loggedOutAt', Date.now());
   if ('caches' in window) {
     const keys = await caches.keys().catch(() => []);
     await Promise.all(
@@ -294,7 +310,6 @@ export async function clearOfflineData(clearUserPrefs = false) {
         .map(k => caches.delete(k))
     );
   }
-  writePreference('loggedOutAt', Date.now());
 }
 
 export function isIosSafariNotStandalone() {

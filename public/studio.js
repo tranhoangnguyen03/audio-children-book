@@ -3,7 +3,7 @@ import {mountStudioPlayer} from './studio-player.js';
 import {captureFrames} from './inspection.js';
 import {establishedDefaults} from './established.js';
 import {createScene} from './paper-layers.js';
-import {ensureAccountScope, clearOfflineData} from './offline.js';
+import {ensureAccountScope, clearOfflineData, markLoggingOut, isExplicitSignOut} from './offline.js';
 import {readPreference} from './preferences.js';
 const $=id=>document.getElementById(id);
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -15,7 +15,7 @@ let wizardStep=0,wizard={kind:'traditional',title:'',idea:'',source:'',audience:
 function forceSignOut(target='/login'){signedOut=true;dirty=false;generating=false;disposePlayer?.();disposePlayer=null;clearInterval(runClock);runView=null;$('workspace').replaceChildren();location.href=target;}
 async function api(path,options={}){
  const r=await fetch('/api/'+path,{...options,headers:{'Content-Type':'application/json',...options.headers}});
- if(r.status===401){signedOut=true;dirty=false;generating=false;disposePlayer?.();disposePlayer=null;clearInterval(runClock);runView=null;$('workspace').replaceChildren();await clearOfflineData(true).catch(()=>{});location.href='/login?next='+encodeURIComponent(location.pathname+location.search);throw Error('Authentication required.');}
+ if(r.status===401){if(isExplicitSignOut(sessionLoggedOutAt)){forceSignOut('/login');throw Error('Authentication required.');}signedOut=true;dirty=false;generating=false;disposePlayer?.();disposePlayer=null;clearInterval(runClock);runView=null;$('workspace').replaceChildren();await clearOfflineData(true).catch(()=>{});location.href='/login?next='+encodeURIComponent(location.pathname+location.search);throw Error('Authentication required.');}
  const d=await r.json();if(!r.ok)throw Error(d.error||'Could not save.');return d;
 }
 function notice(s){$('notice').textContent=s;}
@@ -195,7 +195,7 @@ $('brief-cancel').onclick=()=>$('brief-editor').close();
 $('brief-edit-form').onsubmit=e=>{e.preventDefault();act(e.submitter,async()=>{const values=Object.fromEntries(new FormData(e.target));await api('drafts/'+draft.id+'/brief',{method:'PUT',body:JSON.stringify({briefRevision:draft.brief_revision,title:values.title,brief:values})});$('brief-editor').close();await reload();notice('Story brief saved. Discuss any plot or source changes before the next build.');});};
 $('new-draft').onclick=()=>{if(canLeave()){dirty=false;wizardStep=0;history.pushState({},'','/studio.html');wizardRender();}};
 if($('admin-btn'))$('admin-btn').onclick=()=>{if(canLeave()){dirty=false;history.pushState({},'','/studio.html?admin=1');renderAdmin().catch(e=>notice(e.message));}};
-if($('logout-btn'))$('logout-btn').onclick=async()=>{try{const r=await fetch('/logout',{method:'POST',headers:{Accept:'application/json'}});if(!r.ok)throw Error();signedOut=true;dirty=false;generating=false;disposePlayer?.();disposePlayer=null;clearInterval(runClock);runView=null;$('workspace').replaceChildren();await clearOfflineData(false);location.href='/login';}catch{notice('Could not sign out cleanly. Check your connection and try again.');}};
+if($('logout-btn'))$('logout-btn').onclick=async()=>{try{markLoggingOut(true);const r=await fetch('/logout',{method:'POST',headers:{Accept:'application/json'}});if(!r.ok)throw Error();signedOut=true;dirty=false;generating=false;disposePlayer?.();disposePlayer=null;clearInterval(runClock);runView=null;$('workspace').replaceChildren();await clearOfflineData(false);location.href='/login';}catch{markLoggingOut(false);notice('Could not sign out cleanly. Check your connection and try again.');}};
 window.addEventListener('beforeunload',e=>{if(!signedOut&&(dirty||generating&&!durableEnabled)){e.preventDefault();e.returnValue='';}});
 window.addEventListener('popstate',()=>init().catch(e=>notice(e.message)));
 window.addEventListener('storage',event=>{
@@ -204,7 +204,7 @@ window.addEventListener('storage',event=>{
 });
 window.addEventListener('pageshow',event=>{
  if(!event.persisted)return;
- if(readPreference('loggedOutAt',0)>sessionLoggedOutAt){forceSignOut('/login');return;}
+ if(isExplicitSignOut(sessionLoggedOutAt)){forceSignOut('/login');return;}
  api('me').then(async who=>{if(who?.id&&(!me?.id||who.id!==me.id)){signedOut=true;dirty=false;generating=false;disposePlayer?.();disposePlayer=null;clearInterval(runClock);runView=null;$('workspace').replaceChildren();await ensureAccountScope(who.id);location.reload();}}).catch(()=>{});
 });
 async function init(){
@@ -220,7 +220,7 @@ async function init(){
  if(signedOut)return;
  drafts=list;durableEnabled=!!config.background;me=who;
  if(me?.id){await ensureAccountScope(me.id);sessionLoggedOutAt=readPreference('loggedOutAt',0);}
- if(readPreference('loggedOutAt',0)>sessionLoggedOutAt){forceSignOut('/login');return;}
+ if(isExplicitSignOut(sessionLoggedOutAt)){forceSignOut('/login');return;}
  if($('logout-btn'))$('logout-btn').hidden=!me;
  if($('admin-btn'))$('admin-btn').hidden=me?.role!=='admin';
  if(adminMode&&me?.role==='admin')await renderAdmin();
