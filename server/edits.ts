@@ -96,6 +96,7 @@ export function applyEdit(page:any,task:any,patch:any){
  const summary=typeof patch.summary==='string'&&patch.summary.trim()?patch.summary.trim().slice(0,1800):task.instruction||'Applied the requested page edit.';
  insist(Object.keys(patch).every(k=>['summary','content','scene','voice','background','operations','removeQuotes'].includes(k)),'Unexpected edit field.');
  const removeQuotes=Array.isArray(patch.removeQuotes)?patch.removeQuotes.filter((x:any)=>typeof x==='string'):[];
+ if(removeQuotes.length)insist(has('text'),'Removing quotes requires text scope.');
  if(patch.content){insist(has('text'),'Text was outside the edit plan.');insist(Object.keys(patch.content).every(k=>['title','passages','actions'].includes(k)),'Unexpected text field.');Object.assign(result,patch.content);const countChanged=result.passages.en.length!==page.passages.en.length||result.passages.vi.length!==page.passages.vi.length;if(countChanged)insist(hasArt,'Changing the number of moments/passages requires visual/animation scope so layer beats stay aligned.');}
  if(patch.voice){insist(has('voice'),'Voice was outside the edit plan.');insist(Object.keys(patch.voice).every(k=>['en','vi'].includes(k))&&Object.values(patch.voice).every(v=>['warm','calm','cheerful'].includes(String(v))),'Choose a supported narration delivery.');result.narrationDelivery={...result.narrationDelivery,...patch.voice};}
  if(patch.background){insist(hasArt,'Background was outside the edit plan.');result.art.background=patch.background;}
@@ -147,12 +148,15 @@ export async function advanceEdit(env:any,j:any,input:any,save:(status?:string,e
  const committed=await one(env,'SELECT id,draft_id FROM versions WHERE id=?',j.id);
  if(committed){insist(committed.draft_id===j.draft_id,'Version belongs to another story.',409);state.versionId=j.id;const saved=await getVersion(env,j.id),old=new Set((await passages(base.story)).map(p=>p.hash));state.audioHashes=(await passages(saved.story)).filter(p=>!old.has(p.hash)).map(p=>p.hash);state.phase='narration';delete state.outputs;return save();}
  insist(d.latest_version===base.id,'This story changed since the edit was submitted. Submit your direction against the latest version.',409);
- const builtCount=base.story.pages.length,allScripts=scriptsFor(d,base),totalPages=Math.max(builtCount,allScripts.length);
+ const builtCount=base.story.pages.length,rawScripts=scriptsFor(d,base),totalPages=Math.max(builtCount,rawScripts.length);
+ const scriptAt=(i:number)=>rawScripts[i]||(i<builtCount?{title:base.story.pages[i].title.vi||base.story.pages[i].title.en,en:base.story.pages[i].passages.en,vi:base.story.pages[i].passages.vi}:null);
+ const allScripts=Array.from({length:totalPages},(_,i)=>scriptAt(i));
  if(state.phase==='edit_plan'){
   const pageSummaries=Array.from({length:totalPages},(_,i)=>{
    if(i<builtCount){
-    const p=base.story.pages[i];
-    return {page:i+1,illustrated:true,title:p.title,passages:p.passages,scene:d.brief.studio?.scenePages?.[i],narrationDelivery:p.narrationDelivery||{en:'warm',vi:'warm'},layers:editablePage(p).art.layers.map((l:any)=>({id:l.id,fromBeat:l.fromBeat,toBeat:l.toBeat,hasMotion:!!l.motion?.length,timed:l.fromTime!=null||l.toTime!=null,hasPivot:l.pivotX!=null||l.pivotY!=null,...(l.poseGroup?{poseGroup:l.poseGroup}:{})}))};
+    const p=base.story.pages[i],sc=allScripts[i];
+    const scriptDiffers=sc&&(JSON.stringify(sc.en)!==JSON.stringify(p.passages.en)||JSON.stringify(sc.vi)!==JSON.stringify(p.passages.vi));
+    return {page:i+1,illustrated:true,title:p.title,passages:scriptDiffers?{en:sc.en,vi:sc.vi}:p.passages,...(scriptDiffers?{playablePassages:p.passages}:{}),scene:d.brief.studio?.scenePages?.[i],narrationDelivery:p.narrationDelivery||{en:'warm',vi:'warm'},layers:editablePage(p).art.layers.map((l:any)=>({id:l.id,fromBeat:l.fromBeat,toBeat:l.toBeat,hasMotion:!!l.motion?.length,timed:l.fromTime!=null||l.toTime!=null,hasPivot:l.pivotX!=null||l.pivotY!=null,...(l.poseGroup?{poseGroup:l.poseGroup}:{})}))};
    }
    const sc=allScripts[i];
    return {page:i+1,illustrated:false,title:{en:sc.title,vi:sc.title},passages:{en:sc.en,vi:sc.vi},scene:d.brief.studio?.scenePages?.[i]};
@@ -179,8 +183,12 @@ export async function advanceEdit(env:any,j:any,input:any,save:(status?:string,e
    const pageFrames=unbuilt?[]:frames.filter((f:any)=>f.label.startsWith('Page '+t.page+','));
    const system=editPromptFor(t.facets,unbuilt);
    for(let attempt=0;attempt<2;attempt++){
-    const pageObj=unbuilt?{title:{en:allScripts[t.page-1].title,vi:allScripts[t.page-1].title},passages:{en:allScripts[t.page-1].en,vi:allScripts[t.page-1].vi}}:t.facets.some((f:string)=>['visuals','animation'].includes(f))?editablePage(base.story.pages[t.page-1]):{title:base.story.pages[t.page-1].title,passages:base.story.pages[t.page-1].passages,actions:base.story.pages[t.page-1].actions,narrationDelivery:base.story.pages[t.page-1].narrationDelivery};
-    const context:any={task:t,page:pageObj,scene:d.brief.studio?.scenePages?.[t.page-1],lockedQuotes:(d.brief.signaturePhrases?.phrases||[]).filter((q:any)=>q.page===t.page),dependencies:t.dependsOn.map((p:number)=>({pageNumber:p,result:state.outputs[p]})),frameLabels:pageFrames.map((f:any)=>f.label),...(state.pageErrors[t.page]?{previousError:state.pageErrors[t.page]}:{})};
+    const sc=allScripts[t.page-1];
+    const basePage=t.page<=builtCount?base.story.pages[t.page-1]:null;
+    const scriptDiffers=basePage&&sc&&(JSON.stringify(sc.en)!==JSON.stringify(basePage.passages.en)||JSON.stringify(sc.vi)!==JSON.stringify(basePage.passages.vi));
+    const pageObj:any=unbuilt?{title:{en:sc.title,vi:sc.title},passages:{en:sc.en,vi:sc.vi}}:(t.facets.some((f:string)=>['visuals','animation'].includes(f))?editablePage(basePage):{title:basePage.title,passages:basePage.passages,actions:basePage.actions,narrationDelivery:basePage.narrationDelivery});
+    if(!unbuilt&&scriptDiffers&&t.facets.includes('text'))pageObj.passages={en:sc.en,vi:sc.vi};
+    const context:any={task:t,page:pageObj,...(!unbuilt&&scriptDiffers?{updatedStoryboardScript:sc,playablePassages:basePage.passages}:{}),scene:d.brief.studio?.scenePages?.[t.page-1],lockedQuotes:(d.brief.signaturePhrases?.phrases||[]).filter((q:any)=>q.page===t.page),dependencies:t.dependsOn.map((p:number)=>({pageNumber:p,result:state.outputs[p]})),frameLabels:pageFrames.map((f:any)=>f.label),...(state.pageErrors[t.page]?{previousError:state.pageErrors[t.page]}:{})};
     const patch=await modelJSON(env,[{role:'system',content:system},{role:'user',content:pageFrames.length?[{type:'text',text:JSON.stringify(context)},...pageFrames.map((f:any)=>({type:'image_url',image_url:{url:f.image}}))]:JSON.stringify(context)}]);
     try{
      let output:any;
@@ -261,7 +269,7 @@ export async function advanceEdit(env:any,j:any,input:any,save:(status?:string,e
  const hasStructural=removeSet.size>0||insertList.length>0;
  const hasScriptChanges=hasStructural||state.plan.tasks.some((t:any)=>t.facets.includes('text')||t.page>builtCount);
  const baseScripts=scriptsFor(current,base),baseScenes=studio.scenePages||{};
- const items=Array.from({length:totalPages},(_,i)=>({orig:i+1,built:i<builtCount,storyPage:i<builtCount?structuredClone(story.pages[i]):null,script:structuredClone(baseScripts[i]),scene:baseScenes[i]?structuredClone(baseScenes[i]):null}));
+ const items=Array.from({length:totalPages},(_,i)=>({orig:i+1,built:i<builtCount,storyPage:i<builtCount?structuredClone(story.pages[i]):null,script:structuredClone(baseScripts[i]||{title:story.pages[i].title.vi||story.pages[i].title.en,en:story.pages[i].passages.en,vi:story.pages[i].passages.vi}),scene:baseScenes[i]?structuredClone(baseScenes[i]):null}));
  const droppedQuotes=new Set<string>();
  for(const t of state.plan.tasks){
   const out=state.outputs[t.page],item=items[t.page-1];

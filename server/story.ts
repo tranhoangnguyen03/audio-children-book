@@ -1,5 +1,16 @@
 export const VOICE={gender:'female',provider:'ElevenLabs',model:'eleven_v4',voice:'Sarah',voiceId:'EXAVITQu4vr4xnSDxMaL'};
 const voiceOk=(v:any)=>v&&typeof v==='object'&&typeof v.voiceId==='string'&&/^[a-zA-Z0-9_-]{4,64}$/.test(v.voiceId)&&typeof v.model==='string'&&/^[a-zA-Z0-9._-]{2,64}$/.test(v.model);
+function validNarration(n:any){
+  if(!voiceOk(n))return null;
+  const out:any={gender:typeof n.gender==='string'?n.gender:'female',provider:typeof n.provider==='string'?n.provider:'ElevenLabs',model:n.model,voice:typeof n.voice==='string'?n.voice:VOICE.voice,voiceId:n.voiceId};
+  if(voiceOk(n.voices?.en)&&voiceOk(n.voices?.vi)){
+    out.voices={
+      en:{voice:typeof n.voices.en.voice==='string'?n.voices.en.voice:'Jessica',voiceId:n.voices.en.voiceId,model:n.voices.en.model},
+      vi:{voice:typeof n.voices.vi.voice==='string'?n.voices.vi.voice:'Miu',voiceId:n.voices.vi.voiceId,model:n.voices.vi.model}
+    };
+  }
+  return out;
+}
 export function voiceFor(narration:any,language:string){
   const perLang=narration?.voices?.[language];
   if(voiceOk(perLang))return {voiceId:perLang.voiceId,model:perLang.model};
@@ -47,7 +58,7 @@ export function validateStory(s:any){
   }
   insist(JSON.stringify(s).length<2000000,'The story package is too large.');
   // Keep only the supported declarative package. Drafts never run uploaded code.
-  return {title:s.title,description:s.description,renderer:s.renderer,pages:s.pages,narration:VOICE};
+  return {title:s.title,description:s.description,renderer:s.renderer,pages:s.pages,narration:validNarration(s.narration)||VOICE};
 }
 export async function audioHash(language:string,passage:string,delivery='warm',narration:any=VOICE){
   const v=voiceFor(narration,language);

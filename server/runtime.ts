@@ -120,7 +120,7 @@ export async function generateCheckpoint(env:any,input:any){
      content.pages.forEach((p:any,i:number)=>{for(const lang of ['en','vi'])insist(JSON.stringify(p.passages?.[lang])===JSON.stringify(script[page+i][lang]),'The illustrations changed approved narration. The batch was not saved.',502);});
      const pages=[...(v?.story.pages||[])].slice(0,script.length);pages.splice(page,content.pages.length,...content.pages);
      const bookMeta=d.brief.studio?.bookMeta;
-     const story=validateStory({title:bookMeta?.title||v?.story.title||{en:d.title,vi:d.title},description:bookMeta?.description||v?.story.description||{en:d.brief.idea,vi:d.brief.idea},renderer:'paper-layers',pages});
+     const story=validateStory({title:bookMeta?.title||v?.story.title||{en:d.title,vi:d.title},description:bookMeta?.description||v?.story.description||{en:d.brief.idea,vi:d.brief.idea},renderer:'paper-layers',pages,...(v?.story.narration?{narration:v.story.narration}:{})});
      resultVersion=await saveVersion(env,{draftId:d.id,briefRevision:locked.brief_revision,baseVersionId:d.latest_version,story,notes:'Runtime batch pages '+(page+1)+'–'+(page+content.pages.length)+': '+content.summary});
      studio.batchQA||={};
      if(v)for(const [key,qa] of Object.entries(studio.batchQA) as any){if(key===v.id||key.startsWith(v.id+':'))studio.batchQA[resultVersion.versionId+':'+qa.page]=structuredClone(qa);}

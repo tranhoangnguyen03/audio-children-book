@@ -197,10 +197,13 @@ try{
  assert.ok(audioVoices.some(v=>v.lang==='en'&&v.voiceId==='EXAVITQu4vr4xnSDxMaL'&&v.modelId==='eleven_v4'));
  assert.ok(audioVoices.some(v=>v.lang==='vi'&&v.voiceId==='EXAVITQu4vr4xnSDxMaL'&&v.modelId==='eleven_v4'));
  const turboStory={...structuredClone(story),narration:{gender:'female',provider:'ElevenLabs',model:'eleven_v4_turbo',voice:'Jessica / Miu',voiceId:'cgSgspJ2msm6clMCkdW9',voices:{en:{voice:'Jessica',voiceId:'cgSgspJ2msm6clMCkdW9',model:'eleven_v4_turbo'},vi:{voice:'Miu',voiceId:'vYnMuinClqfOOpN98jlU',model:'eleven_v4_turbo'}}}};
- const validatedNext=validateStory(turboStory);
- assert.equal(validatedNext.narration.voiceId,'EXAVITQu4vr4xnSDxMaL');
- assert.equal(validatedNext.narration.model,'eleven_v4');
- assert.notDeepEqual(await passages(validatedNext),await passages(turboStory),'Existing turbo version kept its stored narration hashes while new versions revert to Sarah v4');
+ const validatedTurbo=validateStory(turboStory);
+ assert.equal(validatedTurbo.narration.voiceId,'cgSgspJ2msm6clMCkdW9');
+ assert.equal(validatedTurbo.narration.model,'eleven_v4_turbo');
+ assert.deepEqual(await passages(validatedTurbo),await passages(turboStory),'Visual edit on existing Jessica/Miu story invalidated its cached audio hashes');
+ const freshStory=validateStory(structuredClone(story));
+ assert.equal(freshStory.narration.voiceId,'EXAVITQu4vr4xnSDxMaL');
+ assert.equal(freshStory.narration.model,'eleven_v4');
  const before=[...audioCalls.values()].reduce((a,b)=>a+b,0);
  await api(`drafts/${audioDraft.id}/narrate`,'POST',{versionId:audioVersion.versionId});
  assert.equal([...audioCalls.values()].reduce((a,b)=>a+b,0),before,'A fully cached narration made a provider call');

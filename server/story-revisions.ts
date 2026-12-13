@@ -61,8 +61,9 @@ export async function advanceStoryRevision(env:any,j:any,save:(status?:string,er
      const out=await modelJSON(env,[{role:'system',content:executor},{role:'user',content:JSON.stringify({...workerContext,task:t,dependencies:t.dependsOn.map((p:number)=>({page:p,...state.outputs[p]})),...(previousError?{previousError}:{})})}]);
      try{
       insist(Object.keys(out).every(k=>['summary','script','scene','removeQuotes'].includes(k)),'Worker returned fields outside its task.');text(out.summary,'Summary',1800);
-      insist(out.script||out.scene,'Worker must return script or scene changes.');
+      insist(!!out.script===t.facets.includes('text')&&!!out.scene===t.facets.includes('scene'),'Worker must return exactly its assigned text and scene changes.');
       const drop=Array.isArray(out.removeQuotes)?out.removeQuotes.filter((x:any)=>typeof x==='string'):[];
+      if(drop.length)insist(t.facets.includes('text'),'Removing quotes requires text scope.');
       if(out.script){validateScript(out.script);const check=structuredClone(scripts);check[t.page-1]=out.script;checkQuotes(quotes.filter((q:any)=>q.page===t.page&&!drop.includes(q.text)),check);}
       if(out.scene)validateScene(out.scene);
       state.outputs[t.page]={...out,removeQuotes:drop};state.timings.tasks[t.page]=Date.now()-started;await (saves=saves.then(()=>save()));

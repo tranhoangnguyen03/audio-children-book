@@ -82,9 +82,12 @@ export async function narrate(env:any,input:any){
   const url=`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice.voiceId)}?output_format=mp3_44100_128`;
   const payload=JSON.stringify({text:({warm:'[warmly] ',calm:'[calmly] ',cheerful:'[cheerfully] '}[part.delivery as string]||'[warmly] ')+part.text,model_id:voice.model,language_code:part.language});
   let response:Response|null=null;
-  for(const key of keys){
+  for(const [i,key] of keys.entries()){
    response=await fetch(url,{method:'POST',headers:{'xi-api-key':key,'Content-Type':'application/json'},body:payload});
    if(response.ok)break;
+   const retryable=[401,402,403,429].includes(response.status)||response.status>=500;
+   if(i<keys.length-1&&retryable){await response.body?.cancel().catch(()=>{});continue;}
+   break;
   }
   if(!response?.ok)throw new Problem(502,`Narration provider returned ${response?.status||502}. Completed recordings are saved; retry after resolving the provider error.`);
   const bytes=await response.arrayBuffer();await env.BUCKET.put('audio/'+part.hash+'.mp3',bytes,{httpMetadata:{contentType:'audio/mpeg'}});
