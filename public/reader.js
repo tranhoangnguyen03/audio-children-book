@@ -152,6 +152,7 @@ function renderText() {
   const pending = beat < current.passages[language].length - 1;
   $('next').textContent = pending ? current.actions[language][beat] :
     page === story.pages.length - 1 ? text.finish : text.next;
+  $('next').disabled = busy;
   const hotspot = $('action');
   hotspot.hidden = !pending || !current.hotspot;
   if (!hotspot.hidden) {
@@ -299,6 +300,7 @@ try {
   $('action').onclick = advance;
   $('back').onclick = () => {
     if (busy) return;
+    completed = false;
     if (beat > 0) {
       clearAudio();
       beat--;

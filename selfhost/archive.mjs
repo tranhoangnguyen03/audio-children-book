@@ -15,7 +15,9 @@ export function exportLocal(dataDir,target){
  try{
   store.sqlite.exec('BEGIN');
   if(store.sqlite.prepare("SELECT count(*) AS n FROM studio_jobs WHERE status IN ('queued','running')").get().n)throw Error('Finish or stop pending jobs before export. In-flight jobs are not portable.');
-  const bundle={format:'papercraft-workspace',version:2,createdAt:new Date().toISOString(),tables:Object.fromEntries(tables.map(t=>[t,store.sqlite.prepare('SELECT * FROM '+t).all()])),audio:[]};
+  const hasUsers=store.sqlite.prepare('SELECT count(*) AS n FROM users').get().n>0;
+  const exportTables=hasUsers?tables:requiredTables;
+  const bundle={format:'papercraft-workspace',version:hasUsers?2:1,createdAt:new Date().toISOString(),tables:Object.fromEntries(exportTables.map(t=>[t,store.sqlite.prepare('SELECT * FROM '+t).all()])),audio:[]};
   for(const {hash} of bundle.tables.narration){if(!validHash(hash))throw Error('Invalid recording hash');const bytes=readFileSync(join(dataDir,'audio',hash+'.mp3'));writeFileSync(join(out.temp,'audio',hash+'.mp3'),bytes,{mode:0o600});bundle.audio.push({hash,sha256:digest(bytes),size:bytes.length});}
   store.sqlite.exec('COMMIT');return finish(bundle,out);
  }catch(e){rmSync(out.temp,{recursive:true,force:true});throw e;}finally{store.close();}
@@ -23,7 +25,8 @@ export function exportLocal(dataDir,target){
 export function importArchive(source,target){
  const bundle=JSON.parse(readFileSync(join(source,'manifest.json'),'utf8'));
  if(bundle.format!=='papercraft-workspace'||![1,2].includes(bundle.version)||!bundle.tables||!Array.isArray(bundle.audio))throw Error('Unsupported archive');
- for(const table of requiredTables)if(!Array.isArray(bundle.tables[table]))throw Error('Missing table '+table);
+ const expectedTables=bundle.version===2?tables:requiredTables;
+ for(const table of expectedTables)if(!Array.isArray(bundle.tables[table]))throw Error('Missing table '+table);
  const importTables=tables.filter(t=>Array.isArray(bundle.tables[t]));
  const audio=new Map();for(const entry of bundle.audio){if(!validHash(entry.hash)||audio.has(entry.hash))throw Error('Invalid or duplicate audio entry');const bytes=readFileSync(join(source,'audio',entry.hash+'.mp3'));if(bytes.length!==entry.size||digest(bytes)!==entry.sha256)throw Error('Audio checksum failed: '+entry.hash);audio.set(entry.hash,bytes);}
  for(const row of bundle.tables.narration)if(!audio.has(row.hash))throw Error('Missing cached recording: '+row.hash);

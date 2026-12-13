@@ -7,16 +7,16 @@ const $ = id => document.getElementById(id);
 let language = preferredLanguage();
 let favoritesOnly = false;
 const downloadState = new Map();
-const [catalog, meState] = await Promise.all([
-  loadCatalog().catch(() => null),
-  fetch('/api/me').then(async r => r.status === 401 ? { expired: true, user: null } : { expired: false, user: r.ok ? await r.json().catch(() => null) : null }).catch(() => ({ expired: false, user: null }))
-]);
+const meState = await fetch('/api/me')
+  .then(async r => r.status === 401 ? { expired: true, user: null } : { expired: false, user: r.ok ? await r.json().catch(() => null) : null })
+  .catch(() => ({ expired: false, user: null }));
 if (meState.expired) {
   await clearOfflineData(true);
   location.href = '/login';
 }
 const me = meState.user;
 if (me?.id) await ensureAccountScope(me.id);
+const catalog = meState.expired ? null : await loadCatalog().catch(() => null);
 const coverCanvases = new Map();
 const sceneModules = new Map();
 

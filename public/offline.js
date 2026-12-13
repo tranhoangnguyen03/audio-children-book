@@ -3,6 +3,7 @@ import {readPreference, writePreference} from './preferences.js';
 const SHELL_CACHE = 'papercraft-shell-v1';
 const DATA_CACHE = 'papercraft-catalog-v1';
 const STORY_PREFIX = 'papercraft-story-';
+const TMP_PREFIX = 'papercraft-tmp-';
 
 let swRegistered = false;
 let persistRequested = false;
@@ -33,21 +34,33 @@ export function getOfflineMeta(storyId) {
 
 export function isStoryOffline(entry) {
   const meta = getOfflineMeta(entry.id);
-  return Boolean(meta && (!entry.version || meta.version === entry.version));
+  return Boolean(meta);
 }
 
 function removePreference(key) {
   try { localStorage.removeItem('paperbooks:' + key); } catch {}
 }
 
+async function syncSwOwner(userId) {
+  if (!('caches' in window)) return;
+  try {
+    const data = await caches.open(DATA_CACHE);
+    await data.put('/_sw/owner', new Response(userId || ''));
+  } catch {}
+}
+
 export async function ensureAccountScope(userId) {
-  if (!userId) return;
+  if (!userId) return false;
   const previous = readPreference('owner', null);
+  let changed = false;
   if (previous && previous !== userId) {
     await clearOfflineData(true);
+    changed = true;
   }
   activeOwner = userId;
   writePreference('owner', userId);
+  await syncSwOwner(userId);
+  return changed;
 }
 
 function collectAudioPaths(story, packagePathname) {
@@ -81,7 +94,6 @@ async function warmShellAndCatalog(signal) {
         if (res.ok && !res.redirected) await shell.put(path, res);
       }
     }
-    if (signal.aborted) return;
     const data = await caches.open(DATA_CACHE);
     for (const apiPath of ['/api/catalog', '/api/me']) {
       if (signal.aborted) return;
@@ -107,6 +119,7 @@ export async function cacheFavoriteStory(entry, onProgress = () => {}) {
   const token = ++opCounter;
   activeDownloads.set(entry.id, { controller, token });
   const isStale = () => controller.signal.aborted || activeDownloads.get(entry.id)?.token !== token || !readPreference('favorite:' + entry.id, false);
+  let tmpBucket = null;
 
   try {
     if (!persistRequested && navigator.storage?.persist) {
@@ -122,21 +135,29 @@ export async function cacheFavoriteStory(entry, onProgress = () => {}) {
     const story = await storyRes.clone().json();
     if (isStale()) return null;
 
-    const targetBucket = storyBucketName(ownerId, entry.id, entry.version);
-    const cache = await caches.open(targetBucket);
-    await cache.put(packagePath, storyRes);
+    const actualVersion = story.version || entry.version || 'v1';
+    tmpBucket = `${TMP_PREFIX}${ownerId}:${entry.id}:${token}`;
+    const tmpCache = await caches.open(tmpBucket);
+    await tmpCache.put(packagePath, storyRes);
 
     const audioPaths = collectAudioPaths(story, packagePath);
     const total = audioPaths.length;
     let done = 0;
     onProgress({ done, total });
 
+    const existingPrefix = storyBucketPrefix(ownerId, entry.id);
+    const existingCaches = (await caches.keys()).filter(k => k.startsWith(existingPrefix));
     const missing = [];
     for (const path of audioPaths) {
       if (isStale()) return null;
-      if ((await cache.match(path)) || (await caches.match(path))) {
-        const hit = (await cache.match(path)) || (await caches.match(path));
-        if (!(await cache.match(path)) && hit) await cache.put(path, hit.clone());
+      let hit = null;
+      for (const name of existingCaches) {
+        const c = await caches.open(name);
+        hit = await c.match(path);
+        if (hit) break;
+      }
+      if (hit) {
+        await tmpCache.put(path, hit.clone());
         done++;
         onProgress({ done, total });
       } else {
@@ -152,7 +173,7 @@ export async function cacheFavoriteStory(entry, onProgress = () => {}) {
           const res = await fetch(path, { credentials: 'same-origin', signal: controller.signal });
           if (!res.ok) throw new Error('Audio clip download failed.');
           if (isStale()) return;
-          await cache.put(path, res);
+          await tmpCache.put(path, res);
           done++;
           onProgress({ done, total });
         })
@@ -160,15 +181,25 @@ export async function cacheFavoriteStory(entry, onProgress = () => {}) {
     }
 
     if (isStale()) return null;
-    const meta = { ownerId, version: entry.version || null, audioCount: total, cachedAt: Date.now() };
+
+    // Publish into the searchable bucket ONLY once package + all MP3 clips are complete.
+    const targetBucket = storyBucketName(ownerId, entry.id, actualVersion);
+    const finalCache = await caches.open(targetBucket);
+    const stagedReqs = await tmpCache.keys();
+    for (const req of stagedReqs) {
+      if (isStale()) return null;
+      const match = await tmpCache.match(req);
+      if (match) await finalCache.put(req, match);
+    }
+
+    if (isStale()) return null;
+    const meta = { ownerId, version: actualVersion, audioCount: total, cachedAt: Date.now() };
     writePreference('offline:' + entry.id, meta);
 
-    // Clean up older version buckets only after the complete new version is safely cached.
-    const prefix = storyBucketPrefix(ownerId, entry.id);
     const allKeys = await caches.keys();
     await Promise.all(
       allKeys
-        .filter(k => (k.startsWith(prefix) && k !== targetBucket) || k === STORY_PREFIX + entry.id)
+        .filter(k => (k.startsWith(existingPrefix) && k !== targetBucket) || k === STORY_PREFIX + entry.id)
         .map(k => caches.delete(k))
     );
     return meta;
@@ -176,6 +207,7 @@ export async function cacheFavoriteStory(entry, onProgress = () => {}) {
     if (err?.name === 'AbortError' || controller.signal.aborted) return null;
     throw err;
   } finally {
+    if (tmpBucket) await caches.delete(tmpBucket).catch(() => {});
     if (activeDownloads.get(entry.id)?.token === token) {
       activeDownloads.delete(entry.id);
     }
@@ -191,7 +223,7 @@ export async function removeOfflineStory(storyId) {
     const prefix = storyBucketPrefix(ownerId, storyId);
     await Promise.all(
       keys
-        .filter(k => k.startsWith(prefix) || k === STORY_PREFIX + storyId)
+        .filter(k => k.startsWith(prefix) || k.startsWith(`${TMP_PREFIX}${ownerId}:${storyId}:`) || k === STORY_PREFIX + storyId)
         .map(k => caches.delete(k))
     );
   }
@@ -203,7 +235,7 @@ export async function syncFavoriteCaches(catalog, onEntryUpdate = () => {}) {
   for (const entry of catalog.stories) {
     if (!readPreference('favorite:' + entry.id, false)) continue;
     const meta = getOfflineMeta(entry.id);
-    const bucket = storyBucketName(ownerId, entry.id, entry.version);
+    const bucket = storyBucketName(ownerId, entry.id, meta?.version || entry.version);
     const hasBucket = await caches.has(bucket);
     if (meta && meta.version === entry.version && hasBucket) continue;
     try {
@@ -237,7 +269,7 @@ export async function clearOfflineData(clearUserPrefs = false) {
     const keys = await caches.keys().catch(() => []);
     await Promise.all(
       keys
-        .filter(k => k === DATA_CACHE || k.startsWith(STORY_PREFIX))
+        .filter(k => k === DATA_CACHE || k.startsWith(STORY_PREFIX) || k.startsWith(TMP_PREFIX))
         .map(k => caches.delete(k))
     );
   }

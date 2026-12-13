@@ -1,6 +1,6 @@
 import {advanceStoryRevision} from './story-revisions';
 import {advanceEdit} from './edits';
-import {insist,Problem} from './story';
+import {insist,Problem,validateStory} from './story';
 import {one,getDraft,getVersion,audioStatus,narrate} from './store';
 import {ModelError} from './model';
 import {generateCheckpoint,inspectFrames,scriptsFor} from './runtime';
@@ -77,7 +77,8 @@ export async function workerAction(env:any,action:string,input:any){
      const prevPage=prevVersion?.story?.pages?.[request.page-1]?prevVersion.story.pages[request.page-1]:null;
      const refPages=[...protoPages,...(prevPage?[prevPage]:[])];
      if(refPages.length){
-      if(!input.frames)return {needsFrames:true,story:{title:{en:d.title,vi:d.title},description:{en:'Visual continuity references',vi:'Visual continuity references'},renderer:'paper-layers',pages:refPages}};
+      const refStory=validateStory({title:{en:d.title,vi:d.title},description:{en:'Visual continuity references',vi:'Visual continuity references'},renderer:'paper-layers',pages:refPages});
+      if(!input.frames)return {needsFrames:true,story:refStory};
       referenceFrames=[];
       for(let i=0;i<refPages.length;i++){
        const matching=input.frames.filter((f:any)=>typeof f.label==='string'&&f.label.startsWith('Page '+(i+1)+','));

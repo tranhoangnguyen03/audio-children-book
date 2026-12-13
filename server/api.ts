@@ -67,8 +67,8 @@ export async function handleAPI(request:Request,env:any){
    if(!path[1]){if(request.method==='POST'){const input:any=await request.json();insist(input.kind!=='original','Custom stories are coming later. Choose an established story.');return json(await createDraft(env,input),201);}insist(request.method==='GET','Method not allowed.',405);return json(await rows(env,'SELECT id,title,brief_revision,latest_version,published_version,visibility,share_token,created_at,updated_at FROM drafts WHERE user_id=? ORDER BY updated_at DESC',currentUser(env).id));}
    if(request.method==='GET')return json(path[2]==='jobs'?await latestJob(env,path[1]):path[2]==='readiness'?await draftReadiness(env,path[1]):await getDraft(env,path[1]));
    if(request.method==='DELETE'&&path[2]==='share')return json(await revokeShare(env,path[1]));
-   if(path[2]==='brief'){insist(request.method==='PUT','Method not allowed.',405);const input:any=await request.json().catch(()=>({}));input.draftId=path[1];return json(await saveBrief(env,input));}
-   insist(request.method==='POST','Method not allowed.',405);
+   const isBrief=path[2]==='brief';
+   insist(isBrief?request.method==='PUT':request.method==='POST','Method not allowed.',405);
    const input:any=await request.json().catch(()=>({}));input.draftId=path[1];
    if(path[2]==='share')return json(await enableShare(env,path[1]));
    if(path[2]==='unshare')return json(await revokeShare(env,path[1]));
@@ -79,6 +79,7 @@ export async function handleAPI(request:Request,env:any){
    if(path[2]==='inspect')return json(await inspectFrames({...env,usageDraftId:input.draftId},input));
    if(path[2]==='narrate'){const v=await getVersion(env,input.versionId);insist(v.draft_id===input.draftId,'Version belongs to another story.');return json(await narrate({...env,usageDraftId:input.draftId},{versionId:v.id,count:2}));}
    if(path[2]==='workshop')return json(await studioAction(env,input));
+   if(isBrief)return json(await saveBrief(env,input));
    if(path[2]==='feedback')return json(await addFeedback(env,input));
    if(path[2]==='review'){
     insist(request.method==='POST'&&request.headers.get('X-Parent-Review')==='complete-review','Complete the review in the parent workspace.',403);

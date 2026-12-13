@@ -19,6 +19,12 @@ export async function createDraft(env:any,input:any){
 
  await env.DB.prepare('INSERT INTO drafts (id,title,brief,user_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').bind(draftId,title,JSON.stringify(brief),currentUser(env).id,date,date).run();return getDraft(env,draftId);
 }
+async function checkLeaseFailure(env:any,lease:any,conflictMessage:string){
+ if(!lease)insist(false,conflictMessage,409);
+ const row=await one(env,'SELECT lease_token,lease_until FROM studio_jobs WHERE id=?',lease.id);
+ if(!row||row.lease_token!==lease.token||row.lease_until<=Date.now())insist(false,'Worker lease expired.',409);
+ insist(false,conflictMessage,409);
+}
 export async function saveBrief(env:any,input:any){
  const d=await getDraft(env,input.draftId);insist(input.briefRevision===d.brief_revision,'The brief changed. Reload it before saving.',409);
  const brief={...d.brief,...input.brief,languages:['en','vi'],narration:'female'};text(brief.idea,'Idea');
@@ -27,7 +33,8 @@ export async function saveBrief(env:any,input:any){
  const result=lease
   ?await env.DB.prepare('UPDATE drafts SET title=?,brief=?,brief_revision=brief_revision+1,updated_at=? WHERE id=? AND brief_revision=? AND EXISTS (SELECT 1 FROM studio_jobs WHERE id=? AND lease_token=? AND lease_until>?)').bind(title,JSON.stringify(brief),now(),d.id,input.briefRevision,lease.id,lease.token,Date.now()).run()
   :await env.DB.prepare('UPDATE drafts SET title=?,brief=?,brief_revision=brief_revision+1,updated_at=? WHERE id=? AND brief_revision=?').bind(title,JSON.stringify(brief),now(),d.id,input.briefRevision).run();
- insist(result.meta.changes===1,lease?'Worker lease expired.':'The brief changed. Reload before saving.',lease?409:409);return getDraft(env,d.id);
+ if(result.meta.changes!==1)await checkLeaseFailure(env,lease,'The brief changed. Reload before saving.');
+ return getDraft(env,d.id);
 }
 export async function saveVersion(env:any,input:any){
  const d=await getDraft(env,input.draftId);insist((input.baseVersionId||null)===d.latest_version&&input.briefRevision===d.brief_revision,'This draft changed. Read the latest draft before saving a new version.',409);
@@ -37,7 +44,8 @@ export async function saveVersion(env:any,input:any){
    ?env.DB.prepare('INSERT INTO versions (id,draft_id,number,brief_revision,story,notes,created_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM drafts WHERE id=? AND latest_version IS ? AND brief_revision=?) AND EXISTS (SELECT 1 FROM studio_jobs WHERE id=? AND lease_token=? AND lease_until>?)').bind(versionId,d.id,number,d.brief_revision,JSON.stringify(story),text(input.notes||'First draft','Version notes',4000),date,d.id,d.latest_version,d.brief_revision,lease.id,lease.token,Date.now())
    :env.DB.prepare('INSERT INTO versions (id,draft_id,number,brief_revision,story,notes,created_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM drafts WHERE id=? AND latest_version IS ? AND brief_revision=?)').bind(versionId,d.id,number,d.brief_revision,JSON.stringify(story),text(input.notes||'First draft','Version notes',4000),date,d.id,d.latest_version,d.brief_revision),
   env.DB.prepare('UPDATE drafts SET latest_version=?,updated_at=? WHERE id=? AND EXISTS (SELECT 1 FROM versions WHERE id=?)').bind(versionId,date,d.id,versionId)
- ]);insist(result[0].meta.changes===1,lease?'Worker lease expired.':'A newer version arrived. Read the draft again.',409);
+ ]);
+ if(result[0].meta.changes!==1)await checkLeaseFailure(env,lease,'A newer version arrived. Read the draft again.');
  await recordUsage(env,{userId:d.user_id||currentUser(env).id,draftId:d.id,jobId:env.usageJobId||null,kind:'version',units:1});
  return {draftId:d.id,versionId,number,previewPath:`/reader.html?preview=${versionId}`,message:'Saved as an unpublished version. Generate narration, inspect the preview, then record the review.'};
 }

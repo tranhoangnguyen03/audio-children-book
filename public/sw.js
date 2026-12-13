@@ -1,6 +1,7 @@
 const SHELL_CACHE = 'papercraft-shell-v1';
 const DATA_CACHE = 'papercraft-catalog-v1';
 const STORY_PREFIX = 'papercraft-story-';
+const TMP_PREFIX = 'papercraft-tmp-';
 
 const SHELL_ASSETS = [
   '/styles.css',
@@ -22,10 +23,40 @@ function clearPrivateCaches() {
   return caches.keys().then(keys =>
     Promise.all(
       keys
-        .filter(key => key === DATA_CACHE || key.startsWith(STORY_PREFIX))
+        .filter(key => key === DATA_CACHE || key.startsWith(STORY_PREFIX) || key.startsWith(TMP_PREFIX))
         .map(key => caches.delete(key))
     )
   );
+}
+
+async function getSwOwner() {
+  try {
+    const data = await caches.open(DATA_CACHE);
+    const marker = await data.match('/_sw/owner');
+    if (marker) {
+      const id = (await marker.text()).trim();
+      if (id) return id;
+    }
+    const meRes = await data.match('/api/me');
+    if (meRes) {
+      const me = await meRes.json();
+      if (me?.id) return me.id;
+    }
+  } catch {}
+  return '';
+}
+
+async function matchOwnerAsset(pathname) {
+  const owner = await getSwOwner();
+  if (!owner) return null;
+  const prefix = STORY_PREFIX + owner + ':';
+  const names = (await caches.keys()).filter(key => key.startsWith(prefix));
+  for (const name of names) {
+    const cache = await caches.open(name);
+    const hit = await cache.match(pathname);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 self.addEventListener('install', event => {
@@ -104,10 +135,10 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return;
   if (isBypassPath(url.pathname)) return;
 
-  // Audio clips: cache-first from active user's downloaded favorites, supporting Range headers.
+  // Audio clips: cache-first strictly within the active account's completed story buckets.
   if (url.pathname.startsWith('/api/audio/') || (url.pathname.startsWith('/stories/') && url.pathname.endsWith('.mp3'))) {
     event.respondWith(
-      caches.match(url.pathname).then(cached => {
+      matchOwnerAsset(url.pathname).then(cached => {
         if (cached) return serveRangeOrFull(cached, request.headers.get('Range'));
         return fetch(request);
       })
@@ -115,7 +146,7 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Story JSON package: network-first; fall back to cached favorite only on network failure.
+  // Story JSON package: network-first; fall back strictly to active account's completed bucket.
   if (url.pathname.startsWith('/api/stories/') || (url.pathname.startsWith('/stories/') && url.pathname.endsWith('.json'))) {
     event.respondWith(
       fetch(request)
@@ -124,7 +155,7 @@ self.addEventListener('fetch', event => {
           return res;
         })
         .catch(async () => {
-          const cached = await caches.match(url.pathname);
+          const cached = await matchOwnerAsset(url.pathname);
           if (cached) return cached;
           return new Response(JSON.stringify({ error: 'Offline and story not saved locally.' }), {
             status: 503,
@@ -145,7 +176,8 @@ self.addEventListener('fetch', event => {
           return res;
         })
         .catch(async () => {
-          const cached = await caches.match(url.pathname);
+          const data = await caches.open(DATA_CACHE);
+          const cached = await data.match(url.pathname);
           if (cached) return cached;
           return new Response(JSON.stringify({ error: 'Offline' }), {
             status: 503,

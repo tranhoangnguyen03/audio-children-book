@@ -120,10 +120,10 @@ export async function completePasswordReset(env:any,token:string,newPassword:str
  const date=now(),hash=hashPassword(pw);
  const writes=await env.DB.batch([
   env.DB.prepare('UPDATE users SET password_hash=?,updated_at=? WHERE id=? AND EXISTS (SELECT 1 FROM password_resets WHERE token=? AND used_at IS NULL)').bind(hash,date,row.user_id,row.token),
-  env.DB.prepare('UPDATE password_resets SET used_at=? WHERE token=? AND used_at IS NULL').bind(date,row.token)
+  env.DB.prepare('UPDATE password_resets SET used_at=? WHERE token=? AND used_at IS NULL').bind(date,row.token),
+  env.DB.prepare('DELETE FROM sessions WHERE user_id=? AND EXISTS (SELECT 1 FROM users WHERE id=? AND updated_at=?)').bind(row.user_id,row.user_id,date)
  ]);
  insist(writes[0].meta.changes===1&&writes[1].meta.changes===1,'Reset link was already used.',409);
- await deleteUserSessions(env,row.user_id);
  const user=await qOne(env,'SELECT id,username,email,role FROM users WHERE id=?',row.user_id);
  return user;
 }

@@ -113,7 +113,7 @@ try {
   }
   assert.equal((await login('nguyen', 'wrong-pw-10', { 'X-Forwarded-For': '203.0.113.9' })).status, 429);
 
-  // Admin logs back in cleanly from normal IP + sanitized backslash redirect check
+  // Admin logs back in cleanly from normal IP + sanitized backslash/dot-segment redirect checks
   const adminLoginRes = await fetch(origin + '/login', {
     method: 'POST',
     redirect: 'manual',
@@ -122,6 +122,14 @@ try {
   });
   assert.equal(adminLoginRes.status, 303);
   assert.equal(adminLoginRes.headers.get('location'), '/');
+  const dotLoginRes = await fetch(origin + '/login', {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { Origin: origin, 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ identifier: 'nguyen', password, next: '/foo/..//evil.example' })
+  });
+  assert.equal(dotLoginRes.status, 303);
+  assert.equal(dotLoginRes.headers.get('location'), '/');
   const adminCookie = adminLoginRes.headers.get('set-cookie').split(';')[0];
 
   // 3. Invite creation & signup (reject invalid code, reserved alias, duplicate email/user, and exhausted invite)
@@ -252,6 +260,11 @@ try {
     cookie: aliceCookie,
     body: { requestId: editReqId, stage: 'edit', page: 0, briefRevision: 1, versionId: aliceV1.versionId, message: 'Change page 1 background to #dce4ed.' }
   })).status, 202);
+  assert.equal((await req(`/api/drafts/${aliceDraft.id}/brief`, {
+    method: 'PUT',
+    cookie: aliceCookie,
+    body: { briefRevision: 1, title: 'Race Blocked', brief: { idea: 'Blocked while job queued.' } }
+  })).status, 409);
   worker = launch(['runner/worker.mjs']);
   await waitFor(async () => {
     const r = await req(`/api/jobs/${editReqId}`, { cookie: aliceCookie });

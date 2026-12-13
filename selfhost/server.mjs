@@ -26,7 +26,11 @@ const equal=(a,b)=>{const x=Buffer.from(a||''),y=Buffer.from(b);return x.length=
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const safeNext=v=>{
  if(typeof v!=='string'||!v.startsWith('/')||v.startsWith('//')||v.includes('\\'))return '/';
- try{const u=new URL(v,'http://127.0.0.1');return u.origin==='http://127.0.0.1'?u.pathname+u.search+u.hash:'/';}catch{return '/';}
+ try{
+  const u=new URL(v,'http://127.0.0.1');
+  const out=u.pathname+u.search+u.hash;
+  return u.origin==='http://127.0.0.1'&&out.startsWith('/')&&!out.startsWith('//')?out:'/';
+ }catch{return '/';}
 };
 const cookieValue=(header,name)=>{for(const part of (header||'').split(';')){const i=part.indexOf('=');if(i>0&&part.slice(0,i).trim()===name)return part.slice(i+1).trim();}return '';};
 const cookieFlags=reqOrigin=>`HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${reqOrigin.protocol==='https:'?'; Secure':''}`;
@@ -145,13 +149,16 @@ const server=createServer(async(req,res)=>{
   const bearer=auth.startsWith('Bearer ')?auth.slice(7):'';
   const publicShare=(['GET','HEAD'].includes(req.method))&&(url.pathname.startsWith('/api/shared/')||(url.pathname==='/reader.html'&&!!url.searchParams.get('share'))||shareStaticPaths.has(url.pathname));
   const publicPwa=(['GET','HEAD'].includes(req.method))&&publicPwaPaths.has(url.pathname);
+  const ip=clientIp(req);
   let user=null;
   let allowed=false;
   if(worker){
    allowed=equal(auth,'Bearer '+workerKey);
   }else if(bearer){
+   if(isRateLimited(ip)){res.writeHead(429,{'Cache-Control':'no-store'}).end('Too many authentication attempts.');return;}
    user=await verifyAdminBearer(env,bearer);
-   allowed=!!user;
+   if(user){loginFailures.delete(ip);allowed=true;}
+   else recordLoginFailure(ip);
   }else if(session){
    user=await getSessionUser(env,session);
    allowed=!!user;
