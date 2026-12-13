@@ -77,14 +77,18 @@ const accepted=await workshop('accept','story',{},savedPage.data.brief_revision)
 assert.equal(accepted.data.brief.studio.decisions.story.status,'accepted');
 assert.equal(accepted.data.latest_version,null,'Storyboard editing created a playable version');
 assert.equal(accepted.data.published_version,null,'Checkpoint acceptance published a story');
-assert.equal((await workshop('accept','style',{},accepted.data.brief_revision)).status,409,'Outdated style accepted after a script change');
+assert.equal((await workshop('accept','style',{},accepted.data.brief_revision)).status,400,'Style without prototypes accepted');
 assert.equal(savedPage.data.brief.studio.decisions.scenes.status,'outdated');
 assert.equal(savedPage.data.brief.studio.decisions.batches.status,'outdated');
 const scoped=await api(`drafts/${ws.id}/workshop`,'POST',{kind:'request',stage:'scenes',page:0,briefRevision:accepted.data.brief_revision,message:'Show hands tying the string.'});
 assert.ok(scoped.data.feedback[0].text.startsWith('[scenes · page 1]'));
-const locked=await call('save_story_brief',{draftId:ws.id,briefRevision:accepted.data.brief_revision,brief:{signaturePhrases:{phrases:[{page:1,text:'Cót ca cót két,'}]}}});
-assert.equal((await workshop('script','story',pageEdit,locked.brief_revision)).status,400,'Locked quote silently removed');
-console.log('PASS: interactive edits, checkpoint acceptance, quote preservation, scoped steering, version selection and shelf isolation.');
+const locked=await call('save_story_brief',{draftId:ws.id,briefRevision:accepted.data.brief_revision,brief:{signaturePhrases:{phrases:[{page:1,text:'Cót ca cót két,'},{page:1,text:'Giữ nguyên câu này.'}]}}});
+const unlocked=await workshop('remove_quote','story',{page:1,language:'vi',text:'Giữ nguyên câu này.'},locked.brief_revision);
+assert.equal(unlocked.status,200);assert.equal(unlocked.data.brief.signaturePhrases.phrases.length,1);
+const manualQuoteEdit=await workshop('script','story',pageEdit,unlocked.data.brief_revision);
+assert.equal(manualQuoteEdit.status,200,'Parent manual edit blocked by locked quote');
+assert.equal(manualQuoteEdit.data.brief.signaturePhrases.phrases.length,0,'Replaced quote was not pruned after parent edit');
+console.log('PASS: interactive edits, checkpoint acceptance, unlockable quotes, scoped steering, version selection and shelf isolation.');
 // Established-story entry saves a brief, never title-specific generated content.
 const established=await api('drafts','POST',{kind:'traditional',title:'An unfamiliar established tale'});
 assert.equal(established.status,201);
@@ -94,7 +98,7 @@ assert.equal((await api('drafts','POST',{kind:'original',title:'Custom',idea:'A 
 assert.equal((await api(`drafts/${established.data.id}/generate`,'POST',{stage:'story',briefRevision:1})).status,503,'Missing model credentials were not reported');
 console.log('PASS: generic story entry, disabled custom route and explicit runtime configuration failure.');
 // Editing a prototype brief preserves the artwork; QA stays advisory so parent approval is always authoritative.
-const prototyped=await call('save_story_brief',{draftId:ws.id,briefRevision:locked.brief_revision,brief:{studio:{visual:{material:'Paper',characters:'A fox',palette:['#ffcc99'],prototypes:[],prototypeStory:story,qa:{status:'passed'}}}}});
+const prototyped=await call('save_story_brief',{draftId:ws.id,briefRevision:manualQuoteEdit.data.brief_revision,brief:{studio:{visual:{material:'Paper',characters:'A fox',palette:['#ffcc99'],prototypes:[],prototypeStory:story,qa:{status:'passed'}}}}});
 const changedStyle=await api(`drafts/${ws.id}/workshop`,'POST',{kind:'style',stage:'style',briefRevision:prototyped.brief_revision,content:{material:'Matte paper',characters:'A fox '.repeat(800),palette:['#cc9955','#fff','#385d5088'],prototypes:[]}});
 assert.equal(changedStyle.status,200);
 assert.deepEqual(changedStyle.data.brief.studio.visual.prototypeStory,story);
@@ -123,16 +127,15 @@ try{
  assert.deepEqual(first.story.description,{en:'A short bilingual test story.',vi:'Một truyện thử nghiệm song ngữ.'});
  assert.equal(peakModels,2,'The page requests still ran sequentially');
  assert.equal(modelCallCount,2,'Parallel generation added model calls');
- assert.deepEqual(first.story.pages,fullPages.slice(0,2),'Out-of-order completion changed page order');
- assert.equal(first.story.pages.length,2,'A rebuild retained obsolete later pages');
- await generatedPair(2,409);
+ assert.deepEqual(first.story.pages.slice(0,2),fullPages.slice(0,2),'Out-of-order completion changed page order');
+ assert.equal(first.story.pages.length,4,'Non-destructive batch update wiped previously illustrated pages');
  runtimeDraft=await call('save_story_brief',{draftId:runtimeDraft.id,briefRevision:runtimeDraft.brief_revision,brief:{studio:{...runtimeDraft.brief.studio,batchQA:{...runtimeDraft.brief.studio.batchQA,[first.id+':0']:{status:'passed',page:0,count:2}}}}});
  const callsBeforeApproval=modelCallCount;
  runtimeDraft=(await api(`drafts/${runtimeDraft.id}/workshop`,'POST',{kind:'accept',stage:'batches',page:0,briefRevision:runtimeDraft.brief_revision})).data;
  assert.equal(modelCallCount,callsBeforeApproval,'Parent approval triggered a model call');
  const second=await generatedPair(2);
  assert.equal(second.story.pages.length,4);
- assert.deepEqual(second.story.pages.slice(0,2),first.story.pages,'Appending changed the accepted pages');
+ assert.deepEqual(second.story.pages.slice(0,2),first.story.pages.slice(0,2),'Updating batch 2 changed the accepted pages');
  assert.equal(runtimeDraft.brief.studio.batchQA[second.id+':0'].status,'passed');
  assert.equal(runtimeDraft.brief.studio.batchQA[second.id+':2'].status,'pending');
  const parentApproved=await api(`drafts/${runtimeDraft.id}/workshop`,'POST',{kind:'accept',stage:'batches',page:2,briefRevision:runtimeDraft.brief_revision});assert.equal(parentApproved.status,200);runtimeDraft=parentApproved.data;
@@ -586,4 +589,40 @@ try{
  });
  assert.equal(contCalls.length,2);
  console.log('PASS: 20-page story (>450 KB) validates, per-page cap enforces bounds, and batch worker attaches prototype + previousPage frames.');
+}finally{globalThis.fetch=realFetch;}
+
+// Bundle B: playable-batch edit supports editing unbuilt pages, removing a page, inserting an illustrated page, and remapping/dropping quotes.
+const structDraft=await call('create_story_draft',{title:'Structural batch edit',idea:'Insert, remove, and edit unbuilt pages directly.'});
+const structScripts=Object.fromEntries(fullPages.slice(0,4).map((p,i)=>[i,{title:p.title.vi,vi:p.passages.vi,en:p.passages.en}]));
+const structInit=await call('save_story_brief',{draftId:structDraft.id,briefRevision:1,brief:{signaturePhrases:{phrases:[{page:1,language:'vi',text:fullPages[0].passages.vi[0]},{page:4,language:'vi',text:fullPages[3].passages.vi[0]}]},studio:{scriptPages:structScripts,decisions:{story:{status:'accepted'},scenes:{status:'accepted'},style:{status:'accepted'},batches:{status:'outdated'}}}}});
+const structV1=await call('save_story_version',{draftId:structDraft.id,briefRevision:structInit.brief_revision,baseVersionId:null,story:{...story,pages:fullPages.slice(0,2)},notes:'Built pages 1-2'});
+const structState=(await api('drafts/'+structDraft.id)).data;
+globalThis.fetch=async(url,options)=>{
+ if(String(url).includes('elevenlabs.io'))return new Response(new Uint8Array([7,8,9]),{headers:{'Content-Type':'audio/mpeg'}});
+ const {messages}=JSON.parse(options.body);
+ if(messages[0].content.includes('parent’s story edit planner')){
+  const ctx=JSON.parse(messages[1].content);assert.equal(ctx.pages.length,4);assert.equal(ctx.pages[3].illustrated,false);
+  return modelAnswer({summary:'Remove page 2, insert a new page after page 1, and update unbuilt page 4 while dropping its old quote.',removePages:[2],insertPages:[{afterPage:1,instruction:'Insert an illustrated bridge page.'}],tasks:[{page:4,facets:['text'],instruction:'Update unbuilt page 4 wording and remove its quote.',dependsOn:[]}]});
+ }
+ if(messages[0].content.includes('unbuilt story page')){
+  return modelAnswer({summary:'Updated unbuilt page 4.',content:{title:'Trang 4 mới',passages:{en:['Updated unbuilt ending.'],vi:['Kết truyện mới chưa minh họa.']}},removeQuotes:[fullPages[3].passages.vi[0]]});
+ }
+ const insertedPage=structuredClone(fullPages[0]);insertedPage.title={en:'Inserted Bridge',vi:'Trang Chèn Mới'};insertedPage.passages={en:['A brand new inserted moment.'],vi:['Một khoảnh khắc mới được thêm vào.']};insertedPage.actions={en:[],vi:[]};
+ return modelAnswer({summary:'Inserted illustrated bridge page.',page:insertedPage,scene:{start:'On the bridge.',action:'Cross together.',target:'The lantern.',trigger:'Page opens.',result:'Safe across.'}});
+};
+try{
+ const q=await api(`drafts/${structDraft.id}/jobs`,'POST',{requestId:'bundle-b-structural-edit-01',stage:'edit',page:0,versionId:structV1.versionId,briefRevision:structState.brief_revision,message:'Cut page 2, add a new page after 1, and update unbuilt page 4.'});
+ assert.equal(q.status,202,'Edit blocked even though batches was outdated');
+ const lease=(await worker('claim')).data;let res;
+ do{res=(await worker('advance',lease)).data;}while(res.status==='running');
+ assert.equal(res.status,'complete',JSON.stringify(res));
+ const updated=(await api('drafts/'+structDraft.id)).data;
+ const nextVer=(await api('versions/'+updated.latest_version)).data;
+ assert.equal(nextVer.story.pages.length,2);
+ assert.equal(nextVer.story.pages[1].title.en,'Inserted Bridge');
+ assert.equal(Object.keys(updated.brief.studio.scriptPages).length,4);
+ assert.equal(updated.brief.studio.scriptPages[3].en[0],'Updated unbuilt ending.');
+ assert.equal(updated.brief.signaturePhrases.phrases.length,1);
+ assert.equal(updated.brief.signaturePhrases.phrases[0].page,1);
+ console.log('PASS: Bundle B unbuilt-page edit, page removal, illustrated page insertion, quote removal/remapping, and non-blocking outdated edits.');
 }finally{globalThis.fetch=realFetch;}

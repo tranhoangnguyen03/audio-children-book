@@ -25,7 +25,6 @@ export async function enqueueJob(env:any,input:any){
   insist(typeof input.message==='string'&&input.message.trim().length>0&&input.message.length<=4000,'Describe the change in up to 4000 characters.');
   const v=await getVersion(env,input.versionId);insist(v.draft_id===d.id&&v.id===d.latest_version,'Edit the latest saved version.',409);
   insist(v.story.renderer==='paper-layers','This renderer does not support layer edits.');
-  insist(d.brief.studio?.decisions?.batches?.status!=='outdated','Prepare the updated story before editing its illustrations.',409);
   input={draftId:d.id,requestId:input.requestId,briefRevision:d.brief_revision,stage:'edit',page:input.page||0,contextPage:input.contextPage??input.page??0,versionId:v.id,message:input.message.trim()};
  }
  const base=d.latest_version?await getVersion(env,d.latest_version):null;

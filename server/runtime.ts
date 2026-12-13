@@ -20,7 +20,6 @@ export async function generateCheckpoint(env:any,input:any){
  if(stage==='style')insist(accepted(d.brief,'story')&&accepted(d.brief,'scenes'),'Approve both parts of the storyboard before preparing prototypes.',409);
  if(stage==='batches')insist(accepted(d.brief,'style')&&accepted(d.brief,'story')&&accepted(d.brief,'scenes'),'Approve the storyboard and visual prototypes first.',409);
  const page=Number.isInteger(input.page)?input.page:0;
- if(stage==='batches'&&d.brief.studio?.decisions?.batches?.status==='outdated')insist(page===0,'Start the updated story with its first page batch.',409);
  if(stage==='batches')insist(page>=0&&page<script.length&&page<=(v?.story.pages.length||0),'Choose the next batch or an existing one.');
  if(input.frames)validateFrames(input.frames);
  if(input.referenceFrames)validateFrames(input.referenceFrames);
@@ -119,13 +118,12 @@ export async function generateCheckpoint(env:any,input:any){
     }else if(stage==='batches'){
      insist(Array.isArray(content.pages)&&content.pages.length===batchSize,'Generate only the requested page batch.',502);
      content.pages.forEach((p:any,i:number)=>{for(const lang of ['en','vi'])insist(JSON.stringify(p.passages?.[lang])===JSON.stringify(script[page+i][lang]),'The illustrations changed approved narration. The batch was not saved.',502);});
-     const rebuild=d.brief.studio?.decisions?.batches?.status==='outdated';
-     const pages=rebuild?[]:[...(v?.story.pages||[])].slice(0,script.length);pages.splice(page,content.pages.length,...content.pages);
+     const pages=[...(v?.story.pages||[])].slice(0,script.length);pages.splice(page,content.pages.length,...content.pages);
      const bookMeta=d.brief.studio?.bookMeta;
      const story=validateStory({title:bookMeta?.title||v?.story.title||{en:d.title,vi:d.title},description:bookMeta?.description||v?.story.description||{en:d.brief.idea,vi:d.brief.idea},renderer:'paper-layers',pages});
      resultVersion=await saveVersion(env,{draftId:d.id,briefRevision:locked.brief_revision,baseVersionId:d.latest_version,story,notes:'Runtime batch pages '+(page+1)+'–'+(page+content.pages.length)+': '+content.summary});
      studio.batchQA||={};
-     if(!rebuild&&v)for(const [key,qa] of Object.entries(studio.batchQA) as any){if(key===v.id||key.startsWith(v.id+':'))studio.batchQA[resultVersion.versionId+':'+qa.page]=structuredClone(qa);}
+     if(v)for(const [key,qa] of Object.entries(studio.batchQA) as any){if(key===v.id||key.startsWith(v.id+':'))studio.batchQA[resultVersion.versionId+':'+qa.page]=structuredClone(qa);}
      studio.batchQA[resultVersion.versionId+':'+page]={status:'pending',page,count:content.pages.length};
     }
     studio.decisions[stage]={status:'needs_review'};patch={...patch,studio,runtime:{...job,status:'complete',summary:content.summary,versionId:resultVersion?.versionId||null,finishedAt:new Date().toISOString()}};

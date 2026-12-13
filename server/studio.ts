@@ -20,7 +20,9 @@ export async function studioAction(env:any,input:any){
   text(p.title,'Page title',200);
   insist(Array.isArray(p.vi)&&Array.isArray(p.en)&&p.vi.length>0&&p.vi.length<=8&&p.vi.length===p.en.length,'Match the English and Vietnamese passage counts.');
   p.vi.concat(p.en).forEach((s:any)=>text(s,'Passage',2000));
-  for(const q of brief.signaturePhrases?.phrases||[])if(q.page===page+1)insist(p[q.language||'vi'].join('\n').includes(q.text),'Keep the agreed source saying verbatim. Discuss any quote change with Studio first.');
+  if(Array.isArray(brief.signaturePhrases?.phrases)){
+   brief.signaturePhrases={...brief.signaturePhrases,phrases:brief.signaturePhrases.phrases.filter((q:any)=>q.page!==page+1||p[q.language||'vi'].join('\n').includes(q.text))};
+  }
   studio.scriptPages[page]={title:p.title,vi:p.vi,en:p.en,baseVersionId:v?.id||null,updatedAt:new Date().toISOString()};
   studio.decisions.story={status:'needs_review'};studio.decisions.scenes={status:'outdated'};studio.decisions.style={status:'outdated'};studio.decisions.batches={status:'outdated'};
  }else if(input.kind==='scene'){
@@ -36,8 +38,11 @@ export async function studioAction(env:any,input:any){
   for(const p of c.prototypes){text(p.label,'Prototype label',120);insist(typeof p.url==='string'&&p.url.startsWith('https://'),'Prototype images need an HTTPS URL.');}
   studio.visual={...studio.visual,material:c.material,characters:c.characters,palette:c.palette,prototypes:c.prototypes,...(studio.visual?.prototypeStory?{qa:{status:'needs_changes',issues:['Update the prototypes to match the parent’s edited visual direction.']}}:{})};
   studio.decisions.style={status:'needs_review'};studio.decisions.batches={status:'outdated'};
+ }else if(input.kind==='remove_quote'){
+  const c=input.content||{},targetText=text(c.text,'Quote',2000),targetPage=Number(c.page),targetLang=c.language||'vi';
+  const prev=brief.signaturePhrases?.phrases||[];
+  brief.signaturePhrases={...brief.signaturePhrases,phrases:prev.filter((q:any)=>!(q.text===targetText&&(!Number.isInteger(targetPage)||q.page===targetPage)&&(q.language||'vi')===targetLang))};
  }else if(input.kind==='accept'){
-  insist(studio.decisions[input.stage]?.status!=='outdated','Prepare this checkpoint again using the updated direction.',409);
   const key=input.stage==='batches'?'batch:'+v?.id+':'+page:input.stage;
   if(input.stage==='story')insist(v?.story.pages.length||Object.keys(studio.scriptPages).length||brief.scriptStoryboard?.pages?.length,'Create a storyboard before accepting it.');
   if(input.stage==='scenes')insist(Object.keys(studio.scenePages).length||brief.sceneDirection?.length,'Add scene direction before accepting it.');
