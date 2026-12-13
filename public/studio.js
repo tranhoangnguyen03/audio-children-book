@@ -11,7 +11,11 @@ let draft=null,version=null,drafts=[],stage='story',page=0,dirty=false,editDirty
 let viewedPage=0,editJob=null;
 let runView=null,runClock=null,disposePlayer=null,durableEnabled=false,me=null;
 let wizardStep=0,wizard={kind:'traditional',title:'',idea:'',source:'',audience:'A young child, reading with a parent',tone:'Warm and lively',length:'Let the story decide',direction:''};
-async function api(path,options={}){const r=await fetch('/api/'+path,{...options,headers:{'Content-Type':'application/json',...options.headers}});const d=await r.json();if(!r.ok)throw Error(d.error||'Could not save.');return d;}
+async function api(path,options={}){
+ const r=await fetch('/api/'+path,{...options,headers:{'Content-Type':'application/json',...options.headers}});
+ if(r.status===401){await clearOfflineData(true).catch(()=>{});location.href='/login?next='+encodeURIComponent(location.pathname+location.search);throw Error('Authentication required.');}
+ const d=await r.json();if(!r.ok)throw Error(d.error||'Could not save.');return d;
+}
 function notice(s){$('notice').textContent=s;}
 function bind(id,fn){const el=$(id);if(el)el.onclick=()=>act(el,fn);}
 async function act(el,fn){el.disabled=true;try{await fn();}catch(e){notice(e.message);}finally{if(el.isConnected)el.disabled=false;}}
@@ -196,7 +200,7 @@ async function init(){
  const [list,config,who,preloadedDraft,preloadedJob]=await Promise.all([
   api('drafts'),
   api('runtime-config'),
-  api('me').catch(()=>null),
+  api('me'),
   id?api('drafts/'+id).catch(()=>null):Promise.resolve(null),
   id?api('drafts/'+id+'/jobs').catch(()=>null):Promise.resolve(undefined)
  ]);

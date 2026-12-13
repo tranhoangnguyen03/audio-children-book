@@ -257,19 +257,18 @@ async function refreshIdentityOnReturn() {
 }
 window.addEventListener('pageshow', () => { void refreshIdentityOnReturn(); });
 window.addEventListener('storage', event => {
-  if (event.key === 'paperbooks:owner') {
-    const nextOwner = readPreference('owner', null);
-    if (me?.id && nextOwner !== me.id) {
-      $('books').replaceChildren();
-      location.reload();
-      return;
-    }
+  if (event.key === 'paperbooks:owner' || event.key === 'paperbooks:loggedOutAt') {
+    $('books').replaceChildren();
+    void refreshIdentityOnReturn();
+    return;
   }
   render();
 });
-render();
-void syncFavoriteCaches(catalog, (id, state) => {
-  if (state.status === 'ready' || state.status === 'cancelled') downloadState.delete(id);
-  else downloadState.set(id, state);
+if (!meState.expired) {
   render();
-});
+  void syncFavoriteCaches(catalog, (id, state) => {
+    if (state.status === 'ready' || state.status === 'cancelled') downloadState.delete(id);
+    else downloadState.set(id, state);
+    render();
+  });
+}

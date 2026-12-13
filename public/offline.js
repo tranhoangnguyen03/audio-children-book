@@ -111,6 +111,11 @@ function cancelStoryDownload(storyId) {
   }
 }
 
+function withStoryLock(storyId, fn) {
+  if (navigator.locks?.request) return navigator.locks.request('papercraft-offline:' + storyId, fn);
+  return fn();
+}
+
 export async function cacheFavoriteStory(entry, onProgress = () => {}) {
   if (!('caches' in window)) return null;
   const ownerId = activeOwner || readPreference('owner', null) || 'admin';
@@ -136,7 +141,8 @@ export async function cacheFavoriteStory(entry, onProgress = () => {}) {
     if (isStale()) return null;
 
     const actualVersion = story.version || entry.version || 'v1';
-    tmpBucket = `${TMP_PREFIX}${ownerId}:${entry.id}:${token}`;
+    const attemptId = crypto.randomUUID?.() || Math.random().toString(36).slice(2);
+    tmpBucket = `${TMP_PREFIX}${ownerId}:${entry.id}:${attemptId}`;
     const tmpCache = await caches.open(tmpBucket);
     await tmpCache.put(packagePath, storyRes);
 
@@ -184,34 +190,44 @@ export async function cacheFavoriteStory(entry, onProgress = () => {}) {
 
     // Publish into the searchable bucket ONLY once package + all MP3 clips + /_ready sentinel are complete.
     targetBucket = storyBucketName(ownerId, entry.id, actualVersion);
-    const finalCache = await caches.open(targetBucket);
-    const stagedReqs = await tmpCache.keys();
-    for (const req of stagedReqs) {
-      if (isStale()) return null;
-      const match = await tmpCache.match(req);
-      if (match) await finalCache.put(req, match);
-    }
-    if (isStale()) return null;
-    await finalCache.put('/_ready', new Response('1'));
-
-    if (isStale()) return null;
-    committed = true;
-    const meta = { ownerId, version: actualVersion, audioCount: total, cachedAt: Date.now() };
-    writePreference('offline:' + entry.id, meta);
-
-    const allKeys = await caches.keys();
-    await Promise.all(
-      allKeys
-        .filter(k => (k.startsWith(existingPrefix) && k !== targetBucket) || k === STORY_PREFIX + entry.id)
-        .map(k => caches.delete(k))
-    );
+    const meta = await withStoryLock(entry.id, async () => {
+      const finalCache = await caches.open(targetBucket);
+      if (await finalCache.match('/_ready')) {
+        committed = true;
+      } else {
+        try {
+          const stagedReqs = await tmpCache.keys();
+          for (const req of stagedReqs) {
+            if (isStale()) return null;
+            const match = await tmpCache.match(req);
+            if (match) await finalCache.put(req, match);
+          }
+          if (isStale()) return null;
+          await finalCache.put('/_ready', new Response('1'));
+          if (isStale()) return null;
+          committed = true;
+        } finally {
+          if (!committed && !(await finalCache.match('/_ready'))) {
+            await caches.delete(targetBucket).catch(() => {});
+          }
+        }
+      }
+      const nextMeta = { ownerId, version: actualVersion, audioCount: total, cachedAt: Date.now() };
+      writePreference('offline:' + entry.id, nextMeta);
+      const allKeys = await caches.keys();
+      await Promise.all(
+        allKeys
+          .filter(k => (k.startsWith(existingPrefix) && k !== targetBucket) || k === STORY_PREFIX + entry.id)
+          .map(k => caches.delete(k))
+      );
+      return nextMeta;
+    });
     return meta;
   } catch (err) {
     if (err?.name === 'AbortError' || controller.signal.aborted) return null;
     throw err;
   } finally {
     if (tmpBucket) await caches.delete(tmpBucket).catch(() => {});
-    if (!committed && targetBucket) await caches.delete(targetBucket).catch(() => {});
     if (activeDownloads.get(entry.id)?.token === token) {
       activeDownloads.delete(entry.id);
     }
@@ -241,7 +257,8 @@ export async function syncFavoriteCaches(catalog, onEntryUpdate = () => {}) {
     const meta = getOfflineMeta(entry.id);
     const bucket = storyBucketName(ownerId, entry.id, meta?.version || entry.version);
     const hasBucket = await caches.has(bucket);
-    if (meta && meta.version === entry.version && hasBucket) continue;
+    const hasReady = hasBucket && !!(await (await caches.open(bucket)).match('/_ready'));
+    if (meta && meta.version === entry.version && hasReady) continue;
     try {
       onEntryUpdate(entry.id, { status: 'downloading', done: 0, total: 0 });
       const saved = await cacheFavoriteStory(entry, progress => {
@@ -277,6 +294,7 @@ export async function clearOfflineData(clearUserPrefs = false) {
         .map(k => caches.delete(k))
     );
   }
+  writePreference('loggedOutAt', Date.now());
 }
 
 export function isIosSafariNotStandalone() {

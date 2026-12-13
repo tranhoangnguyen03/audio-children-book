@@ -20,6 +20,7 @@ let completed = false;
 const params = new URLSearchParams(location.search);
 const previewId = params.get('preview');
 const shareToken = params.get('share');
+let activeUserId = null;
 if (!shareToken && !previewId) registerPWA();
 
 function saveProgress() {
@@ -268,8 +269,10 @@ try {
     if (meState.expired) {
       await clearOfflineData(true);
       location.href = '/login';
+      throw new Error('Authentication required');
     }
-    if (meState.user?.id) await ensureAccountScope(meState.user.id);
+    activeUserId = meState.user?.id || null;
+    if (activeUserId) await ensureAccountScope(activeUserId);
     try {
       loaded = await loadStory({package: '/api/stories/' + encodeURIComponent(requested)});
     } catch {
@@ -363,10 +366,44 @@ try {
       if (!$('listen').disabled) { e.preventDefault(); $('listen').click(); }
     }
   });
+  async function recheckReaderIdentity() {
+    if (previewId || shareToken) return true;
+    const check = await fetch('/api/me')
+      .then(async r => r.status === 401 ? { expired: true, user: null } : { expired: false, user: r.ok ? await r.json().catch(() => null) : null })
+      .catch(() => null);
+    if (check?.expired) {
+      stopReading();
+      cancelAnimationFrame(frame);
+      $('words').textContent = '';
+      await clearOfflineData(true);
+      location.href = '/login';
+      return false;
+    }
+    if (check?.user?.id && activeUserId && check.user.id !== activeUserId) {
+      stopReading();
+      cancelAnimationFrame(frame);
+      $('words').textContent = '';
+      await ensureAccountScope(check.user.id);
+      location.reload();
+      return false;
+    }
+    return true;
+  }
+  window.addEventListener('storage', event => {
+    if (!previewId && !shareToken && (event.key === 'paperbooks:owner' || event.key === 'paperbooks:loggedOutAt')) {
+      stopReading();
+      cancelAnimationFrame(frame);
+      void recheckReaderIdentity();
+    }
+  });
   window.addEventListener('pageshow', event => {
     if (event.persisted) {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(draw);
+      void recheckReaderIdentity().then(ok => {
+        if (ok) {
+          cancelAnimationFrame(frame);
+          frame = requestAnimationFrame(draw);
+        }
+      });
     }
   });
   setBusy(false);
