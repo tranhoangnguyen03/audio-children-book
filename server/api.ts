@@ -75,6 +75,7 @@ export async function handleAPI(request:Request,env:any){
    if(path[2]==='unshare')return json(await revokeShare(env,path[1]));
    if(path[2]==='retry-edit')return json(await retryEdit(env,input),202);
    if(path[2]==='jobs')return json(await enqueueJob(env,input),202);
+   await getDraft(env,input.draftId);
    if(backgroundReady(env))insist(!await activeJob(env,input.draftId),'This story has a background job in progress. Wait for it to finish.',409);
    if(path[2]==='generate')return await generateCheckpoint({...env,usageDraftId:input.draftId},input);
    if(path[2]==='inspect')return json(await inspectFrames({...env,usageDraftId:input.draftId},input));

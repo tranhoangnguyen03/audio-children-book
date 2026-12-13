@@ -72,7 +72,10 @@ export async function ensureAccountScope(userId) {
   activeOwner = userId;
   writePreference('owner', userId);
   removePreference('signedOutClean');
-  removePreference('loggingOut');
+  const inflight = Number(readPreference('loggingOut', 0)) || 0;
+  if (changed || (inflight > 0 && Date.now() - inflight >= 15000)) {
+    removePreference('loggingOut');
+  }
   scopeLoggedOutAt = Number(readPreference('loggedOutAt', 0)) || 0;
   await syncSwOwner(userId);
   return changed;
@@ -100,15 +103,17 @@ function collectAudioPaths(story, packagePathname) {
 }
 
 async function warmShellAndCatalog(signal) {
-  try {
-    const shell = await caches.open(SHELL_CACHE);
-    for (const path of ['/index.html', '/reader.html']) {
-      if (signal.aborted) return;
-      if (!(await shell.match(path))) {
-        const res = await fetch(path, { credentials: 'same-origin', signal });
-        if (res.ok && !res.redirected) await shell.put(path, res);
-      }
+  const shell = await caches.open(SHELL_CACHE);
+  for (const path of ['/index.html', '/reader.html']) {
+    if (signal.aborted) return;
+    if (!(await shell.match(path))) {
+      const res = await fetch(path, { credentials: 'same-origin', signal });
+      if (res.status === 401) await handleUnauthorized();
+      if (!res.ok || res.redirected) throw new Error('Could not save offline reader shell.');
+      await shell.put(path, res);
     }
+  }
+  try {
     const data = await caches.open(DATA_CACHE);
     for (const apiPath of ['/api/catalog', '/api/me']) {
       if (signal.aborted) return;
@@ -119,7 +124,9 @@ async function warmShellAndCatalog(signal) {
         await data.put('/_sw/u/' + encodeURIComponent(resOwner) + apiPath, res);
       }
     }
-  } catch {}
+  } catch (err) {
+    if (err?.message === 'Authentication required.') throw err;
+  }
 }
 
 function cancelStoryDownload(storyId) {
@@ -277,8 +284,31 @@ export async function removeOfflineStory(storyId) {
 }
 
 export async function syncFavoriteCaches(catalog, onEntryUpdate = () => {}) {
-  if (!navigator.onLine || !catalog?.stories?.length || !('caches' in window)) return;
+  if (!navigator.onLine || !catalog || !Array.isArray(catalog.stories) || !('caches' in window)) return;
   const ownerId = activeOwner || readPreference('owner', null) || 'admin';
+  const liveIds = new Set(catalog.stories.map(entry => entry.id));
+  const staleIds = new Set();
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (key?.startsWith('paperbooks:offline:')) {
+        const id = key.slice('paperbooks:offline:'.length);
+        if (id && !liveIds.has(id)) staleIds.add(id);
+      }
+    }
+  } catch {}
+  const ownerPrefix = `${STORY_PREFIX}${ownerId}:`;
+  const allKeys = await caches.keys().catch(() => []);
+  for (const k of allKeys) {
+    if (k.startsWith(ownerPrefix)) {
+      const rest = k.slice(ownerPrefix.length);
+      const id = rest.split(':')[0];
+      if (id && !liveIds.has(id)) staleIds.add(id);
+    }
+  }
+  for (const id of staleIds) {
+    await removeOfflineStory(id);
+  }
   for (const entry of catalog.stories) {
     if (!readPreference('favorite:' + entry.id, false)) continue;
     const meta = getOfflineMeta(entry.id);

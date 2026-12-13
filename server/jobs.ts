@@ -12,10 +12,11 @@ export async function jobStatus(env:any,id:string){const j=decode(await one(env,
 export async function latestJob(env:any,draftId:string){await getDraft(env,draftId);const j=await one(env,"SELECT id FROM studio_jobs WHERE draft_id=? ORDER BY CASE WHEN status IN ('queued','running') THEN 0 ELSE 1 END, created_at DESC LIMIT 1",draftId);return j?jobStatus(env,j.id):null;}
 export async function enqueueJob(env:any,input:any){
  insist(backgroundReady(env),'The background worker is not enabled yet.',503);
+ const d=await getDraft(env,input.draftId);
  const existing=await activeJob(env,input.draftId);if(existing){if(input.stage==='edit'||input.stage==='story'&&input.message?.trim())insist(existing.id===input.requestId,'Another request is already running. Your new comment has not been submitted.',409);return jobStatus(env,existing.id);}
  const previous=await one(env,'SELECT id,draft_id FROM studio_jobs WHERE id=?',input.requestId);
  if(previous){insist(previous.draft_id===input.draftId,'Job belongs to another story.',409);return jobStatus(env,previous.id);}
- const d=await getDraft(env,input.draftId);insist(d.brief_revision===input.briefRevision,'Refresh before preparing this checkpoint.',409);
+ insist(d.brief_revision===input.briefRevision,'Refresh before preparing this checkpoint.',409);
  insist(['story','scenes','style','batches','narration','edit'].includes(input.stage),'Choose a creative checkpoint.');
  insist(typeof input.requestId==='string'&&/^[a-zA-Z0-9-]{16,80}$/.test(input.requestId),'Invalid job request.');
  if(input.stage==='narration'){const v=await getVersion(env,input.versionId);insist(v.draft_id===d.id,'Version belongs to another story.',409);}
@@ -150,11 +151,12 @@ export async function workerAdvanceResponse(env:any,input:any){
 
 export async function retryEdit(env:any,input:any){
  insist(backgroundReady(env),'The background worker is not enabled yet.',503);
+ const d=await getDraft(env,input.draftId);
  const j=decode(await one(env,'SELECT * FROM studio_jobs WHERE id=?',input.jobId));
  insist(j&&j.draft_id===input.draftId&&(j.request.stage==='edit'||j.request.storyRevision),'Revision job not found.',404);
  if(['queued','running'].includes(j.status))return jobStatus(env,j.id);
  insist(j.status==='failed','Only a stopped edit can be retried.');
- const d=await getDraft(env,j.draft_id);if(j.request.storyRevision)insist(d.brief_revision===j.request.briefRevision||d.brief.storyRevision?.jobId===j.id,'The storyboard changed. Submit a new revision.',409);else insist(j.state.versionId===j.id||d.brief_revision===j.request.briefRevision,'Draft changed since this edit started. Submit a new edit.',409);insist(d.latest_version===(j.state.versionId===j.id?j.id:j.request.versionId),'A newer version exists. Submit a new edit.',409);
+ if(j.request.storyRevision)insist(d.brief_revision===j.request.briefRevision||d.brief.storyRevision?.jobId===j.id,'The storyboard changed. Submit a new revision.',409);else insist(j.state.versionId===j.id||d.brief_revision===j.request.briefRevision,'Draft changed since this edit started. Submit a new edit.',409);insist(d.latest_version===(j.state.versionId===j.id?j.id:j.request.versionId),'A newer version exists. Submit a new edit.',409);
  delete j.state.retryAt;delete j.state.retryMessage;j.state.retryCount=0;
  const result=await env.DB.prepare("UPDATE studio_jobs SET state=?,status='queued',error=NULL,lease_token=NULL,lease_until=0,updated_at=? WHERE id=? AND status='failed' AND NOT EXISTS (SELECT 1 FROM studio_jobs WHERE draft_id=? AND status IN ('queued','running'))").bind(JSON.stringify(j.state),now(),j.id,j.draft_id).run();
  if(result.meta.changes!==1){const fresh=await one(env,'SELECT status FROM studio_jobs WHERE id=?',j.id);if(fresh&&['queued','running'].includes(fresh.status))return jobStatus(env,j.id);insist(false,'Another job is already running.',409);}
