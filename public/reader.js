@@ -20,8 +20,9 @@ let completed = false;
 const params = new URLSearchParams(location.search);
 const previewId = params.get('preview');
 const shareToken = params.get('share');
+const isShare = Boolean(shareToken && !previewId);
 let activeUserId = null;
-if (!shareToken && !previewId) registerPWA();
+if (!isShare && !previewId) registerPWA();
 
 function saveProgress() {
   if (previewId) return;
@@ -255,14 +256,7 @@ function draw(time) {
 
 try {
   let loaded;
-  if (previewId) {
-    loaded = await loadPreview(previewId);
-  } else if (shareToken) {
-    loaded = await loadStory({package: '/api/shared/' + encodeURIComponent(shareToken)});
-    $('shelf-link').hidden = true;
-  } else {
-    const requested = params.get('story');
-    if (!requested) throw new Error('Story not specified');
+  if (!isShare) {
     const meState = await fetch('/api/me')
       .then(async r => r.status === 401 ? { expired: true, user: null } : { expired: false, user: r.ok ? await r.json().catch(() => null) : null })
       .catch(() => ({ expired: false, user: null }));
@@ -273,6 +267,15 @@ try {
     }
     activeUserId = meState.user?.id || null;
     if (activeUserId) await ensureAccountScope(activeUserId);
+  }
+  if (previewId) {
+    loaded = await loadPreview(previewId);
+  } else if (shareToken) {
+    loaded = await loadStory({package: '/api/shared/' + encodeURIComponent(shareToken)});
+    $('shelf-link').hidden = true;
+  } else {
+    const requested = params.get('story');
+    if (!requested) throw new Error('Story not specified');
     try {
       loaded = await loadStory({package: '/api/stories/' + encodeURIComponent(requested)});
     } catch {
@@ -367,13 +370,14 @@ try {
     }
   });
   async function recheckReaderIdentity() {
-    if (previewId || shareToken) return true;
+    if (isShare) return true;
     const check = await fetch('/api/me')
       .then(async r => r.status === 401 ? { expired: true, user: null } : { expired: false, user: r.ok ? await r.json().catch(() => null) : null })
       .catch(() => null);
     if (check?.expired) {
       stopReading();
       cancelAnimationFrame(frame);
+      $('leaf').hidden = true;
       $('words').textContent = '';
       await clearOfflineData(true);
       location.href = '/login';
@@ -382,17 +386,29 @@ try {
     if (check?.user?.id && activeUserId && check.user.id !== activeUserId) {
       stopReading();
       cancelAnimationFrame(frame);
+      $('leaf').hidden = true;
       $('words').textContent = '';
       await ensureAccountScope(check.user.id);
       location.reload();
       return false;
     }
+    $('leaf').hidden = false;
     return true;
   }
   window.addEventListener('storage', event => {
-    if (!previewId && !shareToken && (event.key === 'paperbooks:owner' || event.key === 'paperbooks:loggedOutAt')) {
+    if (isShare) return;
+    if (event.key === 'paperbooks:loggedOutAt') {
       stopReading();
       cancelAnimationFrame(frame);
+      $('leaf').hidden = true;
+      $('words').textContent = '';
+      location.href = '/login';
+      return;
+    }
+    if (event.key === 'paperbooks:owner') {
+      stopReading();
+      cancelAnimationFrame(frame);
+      $('leaf').hidden = true;
       void recheckReaderIdentity();
     }
   });

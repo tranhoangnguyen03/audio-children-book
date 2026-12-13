@@ -255,9 +255,17 @@ async function refreshIdentityOnReturn() {
   }
   render();
 }
-window.addEventListener('pageshow', () => { void refreshIdentityOnReturn(); });
+window.addEventListener('pageshow', event => {
+  if (event.persisted) void refreshIdentityOnReturn();
+  else render();
+});
 window.addEventListener('storage', event => {
-  if (event.key === 'paperbooks:owner' || event.key === 'paperbooks:loggedOutAt') {
+  if (event.key === 'paperbooks:loggedOutAt') {
+    $('books').replaceChildren();
+    location.href = '/login';
+    return;
+  }
+  if (event.key === 'paperbooks:owner') {
     $('books').replaceChildren();
     void refreshIdentityOnReturn();
     return;
