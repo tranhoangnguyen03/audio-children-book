@@ -201,6 +201,7 @@ export async function advanceEdit(env:any,j:any,input:any,save:(status?:string,e
       [...nextEn,...nextVi].forEach((s:any)=>text(s,'Passage',2000));
       if(patch.scene)for(const k of ['start','action','target','trigger','result'])text(patch.scene[k],'Scene '+k,3000);
       const removeQuotes=Array.isArray(patch.removeQuotes)?patch.removeQuotes.filter((x:any)=>typeof x==='string'):[];
+      if(removeQuotes.length)insist(t.facets.includes('text'),'Removing quotes requires text scope.');
       const scripts=structuredClone(allScripts);scripts[t.page-1]={title:nextTitle,en:nextEn,vi:nextVi};
       checkQuotes((d.brief.signaturePhrases?.phrases||[]).filter((q:any)=>q.page===t.page&&!removeQuotes.includes(q.text)),scripts);
       output={unbuilt:true,script:{title:nextTitle,en:nextEn,vi:nextVi},scene:patch.scene,summary:typeof patch.summary==='string'&&patch.summary.trim()?patch.summary.trim().slice(0,1800):t.instruction,removeQuotes};

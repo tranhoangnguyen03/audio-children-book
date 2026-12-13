@@ -85,8 +85,9 @@ export async function narrate(env:any,input:any){
   for(const [i,key] of keys.entries()){
    response=await fetch(url,{method:'POST',headers:{'xi-api-key':key,'Content-Type':'application/json'},body:payload});
    if(response.ok)break;
+   await response.body?.cancel().catch(()=>{});
    const retryable=[401,402,403,429].includes(response.status)||response.status>=500;
-   if(i<keys.length-1&&retryable){await response.body?.cancel().catch(()=>{});continue;}
+   if(i<keys.length-1&&retryable)continue;
    break;
   }
   if(!response?.ok)throw new Problem(502,`Narration provider returned ${response?.status||502}. Completed recordings are saved; retry after resolving the provider error.`);
