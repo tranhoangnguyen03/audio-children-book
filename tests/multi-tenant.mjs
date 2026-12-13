@@ -34,7 +34,7 @@ const env = {
   STUDIO_API_BASE: 'https://fixture.invalid/v1',
   STUDIO_API_KEY: 'fixture-only',
   STUDIO_MODEL: 'fixture-model',
-  ELEVENLABS_API_KEY: '',
+  GENVOICE_API_KEY: '',
   FIXTURE_CALLS: join(temp, 'calls')
 };
 

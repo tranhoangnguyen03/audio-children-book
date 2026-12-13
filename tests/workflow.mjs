@@ -168,16 +168,34 @@ for(const lang of ['en','vi'])audioStory.pages[0].passages[lang]=audioStory.page
 audioStory.pages=[audioStory.pages[0],structuredClone(audioStory.pages[0])];
 const audioVersion=await call('save_story_version',{draftId:audioDraft.id,briefRevision:1,baseVersionId:null,story:audioStory});
 const uniqueAudio=new Set((await passages(audioStory)).map(p=>p.hash));
-const audioCalls=new Map(),storedAudio=new Set();let activeAudio=0,peakAudio=0,failAudio=true;
-env.ELEVENLABS_API_KEY='fixture-only';env.BUCKET={async put(key){storedAudio.add(key);}};
+const audioCalls=new Map(),storedAudio=new Set();let activeAudio=0,peakAudio=0,failAudio=true,taskCounter=0;const audioVoices=[];
+env.GENVOICE_API_KEY='fixture-only';env.GENVOICE_POLL_MS='1';env.BUCKET={async put(key){storedAudio.add(key);}};
 const firstText='[warmly] '+audioStory.pages[0].passages.en[0];
+const mockGenVoice=(url,options)=>{
+ const s=String(url);
+ if(s.startsWith('https://api.genvoice.pro/v1/text-to-speech/')){
+  const voiceId=decodeURIComponent(s.split('/').pop());
+  const payload=JSON.parse(options.body);
+  audioVoices.push({voiceId,modelId:payload.model_id,lang:payload.language_code});
+  return {type:'tts',voiceId,payload};
+ }
+ if(s.startsWith('https://api.genvoice.pro/v1/history/')){
+  const id=decodeURIComponent(s.split('/').pop());
+  return {type:'history',response:new Response(JSON.stringify({id,status:'completed',result:{audio_url:'https://api.genvoice.pro/audio/'+id+'.mp3'}}),{headers:{'Content-Type':'application/json'}})};
+ }
+ if(s.startsWith('https://api.genvoice.pro/audio/'))return {type:'audio',response:new Response(new Uint8Array([1,2,3]),{headers:{'Content-Type':'audio/mpeg'}})};
+ return null;
+};
 globalThis.fetch=async(url,options)=>{
- assert.ok(url.startsWith('https://api.elevenlabs.io/'));
- const {text}=JSON.parse(options.body);audioCalls.set(text,(audioCalls.get(text)||0)+1);
+ const gv=mockGenVoice(url,options);
+ assert.ok(gv,'Unexpected URL: '+url);
+ if(gv.type!=='tts')return gv.response;
+ const {text}=gv.payload;audioCalls.set(text,(audioCalls.get(text)||0)+1);
  activeAudio++;peakAudio=Math.max(peakAudio,activeAudio);
  await new Promise(resolve=>setTimeout(resolve,text===firstText?5:25));activeAudio--;
  if(text===firstText&&failAudio){failAudio=false;return new Response('',{status:503});}
- return new Response(new Uint8Array([1,2,3]),{headers:{'Content-Type':'audio/mpeg'}});
+ const id='task-'+(++taskCounter);
+ return new Response(JSON.stringify({id,status:'pending'}),{status:202,headers:{'Content-Type':'application/json'}});
 };
 try{
  const failed=await api(`drafts/${audioDraft.id}/narrate`,'POST',{versionId:audioVersion.versionId});
@@ -187,6 +205,12 @@ try{
  while(readiness.ready<readiness.total){const result=await api(`drafts/${audioDraft.id}/narrate`,'POST',{versionId:audioVersion.versionId});assert.equal(result.status,200);readiness=result.data;}
  assert.equal(storedAudio.size,uniqueAudio.size);
  assert.equal([...audioCalls.values()].reduce((a,b)=>a+b,0),uniqueAudio.size+1,'Duplicate passages or cached clips were regenerated');
+ assert.ok(audioVoices.some(v=>v.lang==='en'&&v.voiceId==='cgSgspJ2msm6clMCkdW9'&&v.modelId==='eleven_v4_turbo'));
+ assert.ok(audioVoices.some(v=>v.lang==='vi'&&v.voiceId==='vYnMuinClqfOOpN98jlU'&&v.modelId==='eleven_v4_turbo'));
+ const sarahStory={...structuredClone(story),narration:{gender:'female',provider:'ElevenLabs',model:'eleven_v4',voice:'Sarah',voiceId:'EXAVITQu4vr4xnSDxMaL'}};
+ const validatedSarah=validateStory(sarahStory);
+ assert.equal(validatedSarah.narration.voiceId,'EXAVITQu4vr4xnSDxMaL');
+ assert.deepEqual(await passages(validatedSarah),await passages(sarahStory),'Legacy Sarah narration hashes changed across validateStory');
  const before=[...audioCalls.values()].reduce((a,b)=>a+b,0);
  await api(`drafts/${audioDraft.id}/narrate`,'POST',{versionId:audioVersion.versionId});
  assert.equal([...audioCalls.values()].reduce((a,b)=>a+b,0),before,'A fully cached narration made a provider call');
@@ -363,7 +387,11 @@ console.log('PASS: scope enforcement, dependency validation, language-specific a
 const composite=(await api('drafts/'+editDraft.id)).data;const compositeBase=(await api('versions/'+composite.latest_version)).data;
 let failComposite=true,compositePlanning=0,compositeCalls=[],recorded=[];
 globalThis.fetch=async(url,options)=>{
- if(String(url).includes('elevenlabs.io')){recorded.push(JSON.parse(options.body).text);return new Response(new Uint8Array([1,2,3]));}
+ const gv=mockGenVoice(url,options);
+ if(gv){
+  if(gv.type==='tts'){recorded.push(gv.payload.text);const id='task-'+(++taskCounter);return new Response(JSON.stringify({id,status:'pending'}),{status:202,headers:{'Content-Type':'application/json'}});}
+  return gv.response;
+ }
  const {messages}=JSON.parse(options.body);
  if(messages[0].content.includes('parent’s story edit planner')){compositePlanning++;return modelAnswer({summary:'Change page 1 wording, page 2 colour, and page 3 motion.',tasks:[{page:1,facets:['text','voice'],instruction:'Change first English passage and calm Vietnamese.',dependsOn:[]},{page:2,facets:['visuals'],instruction:'Change the background.',dependsOn:[]},{page:3,facets:['animation'],instruction:'Move the first layer after page 2 is ready.',dependsOn:[2]}]});}
  const raw=messages[1].content,ctx=JSON.parse(Array.isArray(raw)?raw[0].text:raw),p=ctx.task.page;compositeCalls.push(p);
@@ -398,7 +426,11 @@ try{
 // Visual edit validation failure runs 1 bounded self-correction turn with previousError, and manual Retry preserves sibling outputs & concurrent safety.
 const selfHealDraft=(await api('drafts/'+editDraft.id)).data;const selfHealCalls=[];let p2Attempts=0,seenPrevError=null;
 globalThis.fetch=async(url,options)=>{
- if(String(url).includes('elevenlabs.io'))return new Response(new Uint8Array([1,2,3]));
+ const gv=mockGenVoice(url,options);
+ if(gv){
+  if(gv.type==='tts'){const id='task-'+(++taskCounter);return new Response(JSON.stringify({id,status:'pending'}),{status:202,headers:{'Content-Type':'application/json'}});}
+  return gv.response;
+ }
  const {messages}=JSON.parse(options.body);
  if(messages[0].content.includes('parent’s story edit planner'))return modelAnswer({summary:'Refine pages 1 and 2.',tasks:[{page:1,facets:['visuals'],instruction:'Tint page 1 background.',dependsOn:[]},{page:2,facets:['visuals'],instruction:'Adjust page 2 silhouette.',dependsOn:[]}]});
  assert.ok(!messages[0].content.includes('STORY = {title:'),'Visual edit executor received full story generation paperFormat');
@@ -432,7 +464,11 @@ const legacyBase=await call('save_story_version',{draftId:legacy.id,briefRevisio
 let legacyDraft=await call('save_story_brief',{draftId:legacy.id,briefRevision:1,brief:{signaturePhrases:{phrases:[{page:4,language:'vi',text:fullPages[3].passages.vi[0]}]}}});
 let legacyPage=2;
 globalThis.fetch=async(url,options)=>{
- if(String(url).includes('elevenlabs.io'))return new Response(new Uint8Array([1,2,3]));
+ const gv=mockGenVoice(url,options);
+ if(gv){
+  if(gv.type==='tts'){const id='task-'+(++taskCounter);return new Response(JSON.stringify({id,status:'pending'}),{status:202,headers:{'Content-Type':'application/json'}});}
+  return gv.response;
+ }
  const {messages}=JSON.parse(options.body);
  if(messages[0].content.includes('parent’s story edit planner'))return modelAnswer({summary:'Edit one sentence.',tasks:[{page:legacyPage,facets:['text'],instruction:'Update the English opening sentence only.',dependsOn:[]}]});
  const ctx=JSON.parse(messages[1].content),p=structuredClone(ctx.page.passages);p.en[0]='Updated sentence on page '+legacyPage+'.';
@@ -465,7 +501,7 @@ const originalScenes=Object.fromEntries(fullPages.map((_,i)=>[i,scene('Original 
 let sdraft=await call('save_story_brief',{draftId:sd.id,briefRevision:1,brief:{source:'Parent supplied telling',studio:{scriptPages:originalScripts,scenePages:originalScenes,decisions:{story:{status:'accepted'},scenes:{status:'accepted'},style:{status:'accepted'}}},signaturePhrases:{phrases:[{page:1,language:'vi',text:fullPages[0].passages.vi[0]}]}}});
 let sPlans=0,sTasks=[],failStory=true;
 globalThis.fetch=async(url,options)=>{
- assert.ok(!String(url).includes('elevenlabs'),'Storyboard revision generated narration');
+ assert.ok(!String(url).includes('genvoice.pro'),'Storyboard revision generated narration');
  const {messages}=JSON.parse(options.body),ctx=JSON.parse(messages[1].content);
  if(messages[0].content.includes('storyboard revision planner')){
   sPlans++;assert.equal(ctx.pages.length,4);assert.equal(ctx.pages[3].illustrated,false);

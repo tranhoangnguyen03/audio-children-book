@@ -1,4 +1,22 @@
-export const VOICE={gender:'female',provider:'ElevenLabs',model:'eleven_v4',voice:'Sarah',voiceId:'EXAVITQu4vr4xnSDxMaL'};
+export const VOICE={gender:'female',provider:'GenVoice',model:'eleven_v4_turbo',voice:'Jessica / Miu',voiceId:'cgSgspJ2msm6clMCkdW9',voices:{en:{voice:'Jessica',voiceId:'cgSgspJ2msm6clMCkdW9',model:'eleven_v4_turbo',provider:'elevenlabs'},vi:{voice:'Miu',voiceId:'vYnMuinClqfOOpN98jlU',model:'eleven_v4_turbo',provider:'elevenlabs'}}};
+const voiceOk=(v:any)=>v&&typeof v==='object'&&typeof v.voiceId==='string'&&/^[a-zA-Z0-9_-]{4,64}$/.test(v.voiceId)&&typeof v.model==='string'&&/^[a-zA-Z0-9._-]{2,64}$/.test(v.model);
+function validNarration(n:any){
+  if(!voiceOk(n))return null;
+  const out:any={gender:typeof n.gender==='string'?n.gender:'female',provider:typeof n.provider==='string'?n.provider:'GenVoice',model:n.model,voice:typeof n.voice==='string'?n.voice:VOICE.voice,voiceId:n.voiceId};
+  if(voiceOk(n.voices?.en)&&voiceOk(n.voices?.vi)){
+    out.voices={
+      en:{voice:typeof n.voices.en.voice==='string'?n.voices.en.voice:'Jessica',voiceId:n.voices.en.voiceId,model:n.voices.en.model,provider:typeof n.voices.en.provider==='string'?n.voices.en.provider:'elevenlabs'},
+      vi:{voice:typeof n.voices.vi.voice==='string'?n.voices.vi.voice:'Miu',voiceId:n.voices.vi.voiceId,model:n.voices.vi.model,provider:typeof n.voices.vi.provider==='string'?n.voices.vi.provider:'elevenlabs'}
+    };
+  }
+  return out;
+}
+export function voiceFor(narration:any,language:string){
+  const perLang=narration?.voices?.[language];
+  if(voiceOk(perLang))return {voiceId:perLang.voiceId,model:perLang.model,provider:typeof perLang.provider==='string'?perLang.provider:'elevenlabs'};
+  if(voiceOk(narration))return {voiceId:narration.voiceId,model:narration.model,provider:'elevenlabs'};
+  return (VOICE.voices as any)[language]||VOICE.voices.en;
+}
 export class Problem extends Error {constructor(public status:number,message:string){super(message);}}
 export function insist(ok:unknown,message:string,status=400):asserts ok {if(!ok)throw new Problem(status,message);}
 export function text(value:any,name:string,max=12000){insist(typeof value==='string'&&value.trim().length>0&&value.length<=max,`${name} must contain 1–${max} characters.`);return value.trim();}
@@ -40,16 +58,17 @@ export function validateStory(s:any){
   }
   insist(JSON.stringify(s).length<2000000,'The story package is too large.');
   // Keep only the supported declarative package. Drafts never run uploaded code.
-  return {title:s.title,description:s.description,renderer:s.renderer,pages:s.pages,narration:VOICE};
+  return {title:s.title,description:s.description,renderer:s.renderer,pages:s.pages,narration:validNarration(s.narration)||VOICE};
 }
-export async function audioHash(language:string,passage:string,delivery='warm'){
-  const bytes=new TextEncoder().encode(JSON.stringify(delivery==='warm'?[VOICE.voiceId,VOICE.model,language,passage]:[VOICE.voiceId,VOICE.model,language,passage,delivery]));
+export async function audioHash(language:string,passage:string,delivery='warm',narration:any=VOICE){
+  const v=voiceFor(narration,language);
+  const bytes=new TextEncoder().encode(JSON.stringify(delivery==='warm'?[v.voiceId,v.model,language,passage]:[v.voiceId,v.model,language,passage,delivery]));
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
 }
 export async function passages(story:any){
   const list:any[]=[];
   for(let page=0;page<story.pages.length;page++)for(const language of ['en','vi'])for(let beat=0;beat<story.pages[page].passages[language].length;beat++){
-    const value=story.pages[page].passages[language][beat];const delivery=story.pages[page].narrationDelivery?.[language]||'warm';list.push({page,beat,language,text:value,delivery,hash:await audioHash(language,value,delivery)});
+    const value=story.pages[page].passages[language][beat];const delivery=story.pages[page].narrationDelivery?.[language]||'warm';list.push({page,beat,language,text:value,delivery,hash:await audioHash(language,value,delivery,story.narration)});
   }
   return list;
 }
