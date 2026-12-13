@@ -1,6 +1,7 @@
 import {loadCatalog, loadStory, loadPreview, preferredLanguage, readPreference, writePreference, canSaveOnDevice} from './preferences.js';
 import {ui} from './ui.js';
 import {registerPWA, ensureAccountScope, clearOfflineData, isExplicitSignOut} from './offline.js';
+import {createSceneClock} from './scene-clock.js';
 
 const $ = id => document.getElementById(id);
 const audio = $('narration');
@@ -11,8 +12,8 @@ let beat = 0;
 let busy = false;
 let readAloud = false;
 let audioSequence = 0;
-let enteredAt = performance.now();
-let actionAt = enteredAt;
+const clock = createSceneClock({ language });
+clock.attachAudio(audio);
 let frame = 0;
 let story, entry, audioURL, scene;
 const warmedClips = new Map();
@@ -114,6 +115,7 @@ function warmNextPassage() {
 function stopReading() {
   readAloud = false;
   clearAudio();
+  clock.setReadAloud(false);
   updateAudioControls();
 }
 
@@ -122,6 +124,8 @@ function playPassage() {
   if (!readAloud) return;
   const request = audioSequence;
   const text = ui[language];
+  clock.setReadAloud(true);
+  clock.replayPassage();
   preparePassage();
   audio.currentTime = 0;
   audio.onplaying = () => {
@@ -135,6 +139,7 @@ function playPassage() {
   };
   function failed() {
     if (request !== audioSequence) return;
+    clock.setSpeechProgress({ state: 'error' });
     stopReading();
     updateAudioControls(text.failed);
     if (!isShare && !signedOut) void recheckReaderIdentity();
@@ -207,8 +212,7 @@ async function turn(destination, destinationBeat = 0) {
     page = destination;
     beat = destinationBeat;
     completed = false;
-    enteredAt = performance.now();
-    actionAt = enteredAt - (beat ? 1200 : 0);
+    clock.goToPage(page, beat, performance.now(), { settleBeat: beat > 0 });
     renderText();
     saveProgress();
     if (!reducedMotion.matches) {
@@ -231,7 +235,7 @@ function advance() {
   if (beat < current.passages[language].length - 1) {
     clearAudio();
     beat++;
-    actionAt = performance.now();
+    clock.triggerReveal(beat);
     renderText();
     saveProgress();
     if (!reducedMotion.matches) $('words').animate([{opacity:.35},{opacity:1}], {duration:260});
@@ -259,6 +263,7 @@ function setLanguage(value) {
   if (language === value) return;
   clearAudio();
   language = value;
+  clock.setLanguage(language, { restartSpeech: readAloud && !busy });
   writePreference('language', language);
   renderText();
   saveProgress();
@@ -266,7 +271,7 @@ function setLanguage(value) {
 }
 
 function draw(time) {
-  scene.render({page, beat, enteredAt, actionAt, time});
+  scene.render(clock.snapshot(time));
   frame = requestAnimationFrame(draw);
 }
 
@@ -389,8 +394,7 @@ try {
     page = Number.isInteger(saved.page) ? Math.max(0, Math.min(saved.page, story.pages.length - 1)) : 0;
     beat = Number.isInteger(saved.beat) ? Math.max(0, Math.min(saved.beat, story.pages[page].passages[language].length - 1)) : 0;
   }
-  enteredAt = performance.now();
-  actionAt = enteredAt - 1200;
+  clock.goToPage(page, beat, performance.now(), { settleBeat: true });
   $('english').onclick = () => setLanguage('en');
   $('vietnamese').onclick = () => setLanguage('vi');
   $('listen').onclick = () => {
@@ -408,7 +412,7 @@ try {
     if (beat > 0) {
       clearAudio();
       beat--;
-      actionAt = performance.now() - 1200;
+      clock.stepBackBeat(beat);
       renderText();
       saveProgress();
       if (readAloud) playPassage();

@@ -177,7 +177,7 @@ const firstText='[warmly] '+audioStory.pages[0].passages.en[0];
 globalThis.fetch=async(url,options)=>{
  const s=String(url);
  assert.ok(s.startsWith('https://api.elevenlabs.io/v1/text-to-speech/'),'Unexpected URL: '+url);
- const voiceId=decodeURIComponent(s.split('/v1/text-to-speech/')[1].split('?')[0]);
+ const voiceId=decodeURIComponent(s.split('/v1/text-to-speech/')[1].split('?')[0].split('/')[0]);
  const payload=JSON.parse(options.body);
  audioVoices.push({voiceId,modelId:payload.model_id,lang:payload.language_code});
  const {text}=payload;audioCalls.set(text,(audioCalls.get(text)||0)+1);

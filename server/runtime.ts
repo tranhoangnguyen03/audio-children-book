@@ -51,7 +51,8 @@ export async function generateCheckpoint(env:any,input:any){
     promptBrief.studio.batchQA={}; // Historical model critiques do not steer parent-reviewed page pairs.
     promptBrief.studio.decisions=Object.fromEntries(Object.entries(promptBrief.studio.decisions||{}).filter(([key])=>!key.startsWith('batch:')));
    }
-   const context={title:d.title,brief:promptBrief,script,feedback:d.feedback,request:{stage,page:page+1,message},existingPages:stage==='batches'?v?.story.pages.slice(Math.max(0,page-1),page+batchSize):undefined};
+   const storyAssets=v?.story.assets||d.brief.studio?.visual?.prototypeStory?.assets||undefined;
+   const context={title:d.title,brief:promptBrief,script,feedback:d.feedback,request:{stage,page:page+1,message},...(stage==='batches'&&storyAssets?{assets:storyAssets}:{}),existingPages:stage==='batches'?v?.story.pages.slice(Math.max(0,page-1),page+batchSize):undefined};
    const runModel=async(format:string,ctx:any,frames:any[]=[],onProgress?:(n:number)=>void)=>modelJSON(env,[{role:'system',content:systemPrompt+'\n'+format+(['style','batches'].includes(stage)?'\n'+paperFormat:'')},{role:'user',content:frames.length?[{type:'text',text:JSON.stringify({...ctx,frameLabels:frames.map((f:any)=>f.label)})},...frames.map((f:any)=>({type:'image_url',image_url:{url:f.image}}))]:JSON.stringify(ctx)}],n=>{if(onProgress){onProgress(n);return;}live.receivedChars=n;live.lastModelAt=new Date().toISOString();if(Date.now()-lastSent>1500){lastSent=Date.now();progress();}});
    let content:any;
    if(stage==='batches'){
@@ -82,7 +83,7 @@ export async function generateCheckpoint(env:any,input:any){
      else{insist(unit.pages?.length===1,'Return only the requested illustrated page.',502);result=unit.pages[0];}
      // Narration belongs to the approved script, never to the illustration response.
      result.passages=structuredClone({en:script[index].en,vi:script[index].vi});
-     validateStory({title:{en:d.title,vi:d.title},description:{en:d.brief.idea,vi:d.brief.idea},renderer:'paper-layers',pages:[result]});
+     validateStory({title:{en:d.title,vi:d.title},description:{en:d.brief.idea,vi:d.brief.idea},renderer:'paper-layers',...(storyAssets?{assets:storyAssets}:{}),pages:[result]});
      job.partial.pages[key]=result;job.partial.summaries[key]=unit.summary;
      state.status='saved';state.elapsedMs=Date.now()-started;reportPages('Page '+(index+1)+' saved');await persist();
      }catch(e){state.status='failed';state.elapsedMs=Date.now()-started;reportPages('Page '+(index+1)+' paused; keeping completed work');throw e;}
@@ -120,7 +121,7 @@ export async function generateCheckpoint(env:any,input:any){
      content.pages.forEach((p:any,i:number)=>{for(const lang of ['en','vi'])insist(JSON.stringify(p.passages?.[lang])===JSON.stringify(script[page+i][lang]),'The illustrations changed approved narration. The batch was not saved.',502);});
      const pages=[...(v?.story.pages||[])].slice(0,script.length);pages.splice(page,content.pages.length,...content.pages);
      const bookMeta=d.brief.studio?.bookMeta;
-     const story=validateStory({title:bookMeta?.title||v?.story.title||{en:d.title,vi:d.title},description:bookMeta?.description||v?.story.description||{en:d.brief.idea,vi:d.brief.idea},renderer:'paper-layers',pages,...(v?.story.narration?{narration:v.story.narration}:{})});
+     const story=validateStory({title:bookMeta?.title||v?.story.title||{en:d.title,vi:d.title},description:bookMeta?.description||v?.story.description||{en:d.brief.idea,vi:d.brief.idea},renderer:'paper-layers',...(storyAssets?{assets:storyAssets}:{}),pages,...(v?.story.narration?{narration:v.story.narration}:{})});
      resultVersion=await saveVersion(env,{draftId:d.id,briefRevision:locked.brief_revision,baseVersionId:d.latest_version,story,notes:'Runtime batch pages '+(page+1)+'–'+(page+content.pages.length)+': '+content.summary});
      studio.batchQA||={};
      if(v)for(const [key,qa] of Object.entries(studio.batchQA) as any){if(key===v.id||key.startsWith(v.id+':'))studio.batchQA[resultVersion.versionId+':'+qa.page]=structuredClone(qa);}

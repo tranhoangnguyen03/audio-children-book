@@ -1,6 +1,6 @@
 import {randomBytes} from 'node:crypto';
 import {establishedDefaults} from '../public/established.js';
-import {Problem,insist,text,validateStory,passages,audioHash,voiceFor} from './story';
+import {Problem,insist,text,validateStory,passages,audioHash,voiceFor,findPhraseStartTime} from './story';
 import {recordUsage} from './auth';
 const now=()=>new Date().toISOString();
 const id=()=>crypto.randomUUID();
@@ -77,9 +77,10 @@ export async function narrate(env:any,input:any){
  const state=await audioStatus(env,v);const count=Math.min(2,Math.max(1,input.count||2));
  // One request per unique uncached passage, even when it appears on several pages.
  const missing=[...new Map(state.missing.filter(part=>!input.hashes||input.hashes.includes(part.hash)).map(part=>[part.hash,part])).values()].slice(0,count);
+ const alignments=new Map<string,any>();
  const results=await Promise.allSettled(missing.map(async part=>{
   const voice=voiceFor(v.story.narration,part.language);
-  const url=`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice.voiceId)}?output_format=mp3_44100_128`;
+  const url=`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice.voiceId)}/with-timestamps?output_format=mp3_44100_128`;
   const payload=JSON.stringify({text:({warm:'[warmly] ',calm:'[calmly] ',cheerful:'[cheerfully] '}[part.delivery as string]||'[warmly] ')+part.text,model_id:voice.model,language_code:part.language});
   let response:Response|null=null;
   for(const [i,key] of keys.entries()){
@@ -91,10 +92,62 @@ export async function narrate(env:any,input:any){
    break;
   }
   if(!response?.ok)throw new Problem(502,`Narration provider returned ${response?.status||502}. Completed recordings are saved; retry after resolving the provider error.`);
-  const bytes=await response.arrayBuffer();await env.BUCKET.put('audio/'+part.hash+'.mp3',bytes,{httpMetadata:{contentType:'audio/mpeg'}});
+  const ct=(response.headers.get('content-type')||'').toLowerCase();
+  let bytes:ArrayBuffer|Uint8Array;
+  let align:any=null;
+  if(ct.includes('application/json')){
+   const data:any=await response.json();
+   insist(typeof data?.audio_base64==='string'&&data.audio_base64.length>0,'Narration provider returned an empty audio payload.',502);
+   bytes=Buffer.from(data.audio_base64,'base64');
+   align=data.alignment||data.normalized_alignment||null;
+  }else{
+   bytes=await response.arrayBuffer();
+  }
+  await env.BUCKET.put('audio/'+part.hash+'.mp3',bytes,{httpMetadata:{contentType:'audio/mpeg'}});
+  if(align&&Array.isArray(align.characters)&&Array.isArray(align.character_start_times_seconds)){
+   alignments.set(part.hash,align);
+   await env.BUCKET.put('audio/'+part.hash+'.align.json',JSON.stringify(align),{httpMetadata:{contentType:'application/json'}});
+  }
   await env.DB.prepare('INSERT OR IGNORE INTO narration (hash,created_at) VALUES (?,?)').bind(part.hash,now()).run();
   await recordUsage(env,{userId:env.usageUserId||currentUser(env).id,draftId:v.draft_id,jobId:env.usageJobId||null,kind:'tts',model:voice.model,outputChars:part.text.length,units:1});
  }));
+ // Auto-populate declarative page.cues from ElevenLabs alignment timestamps when available ($0 extra TTS calls).
+ try{
+  const partByKey=new Map(state.parts.map((p:any)=>[`${p.page}:${p.beat}:${p.language}`,p]));
+  let cuesChanged=false;
+  const nextStory=structuredClone(v.story);
+  for(let pageIdx=0;pageIdx<nextStory.pages.length;pageIdx++){
+   const pageCues=nextStory.pages[pageIdx].cues;
+   if(!pageCues||typeof pageCues!=='object')continue;
+   for(const cue of Object.values<any>(pageCues)){
+    if(!cue?.phrase||typeof cue.phrase!=='object')continue;
+    const beat=Number.isInteger(cue.beat)?cue.beat:0;
+    for(const lang of ['en','vi']){
+     const phrase=cue.phrase[lang];
+     if(typeof phrase!=='string'||!phrase.trim())continue;
+     const part=partByKey.get(`${pageIdx}:${beat}:${lang}`);
+     if(!part)continue;
+     if(cue.clipHash?.[lang]===part.hash&&cue.verified?.[lang]===true)continue;
+     let align=alignments.get(part.hash);
+     if(!align&&typeof env.BUCKET?.get==='function'){
+      try{const obj=await env.BUCKET.get('audio/'+part.hash+'.align.json');if(obj)align=JSON.parse(await obj.text());}catch{}
+     }
+     if(!align)continue;
+     const t=findPhraseStartTime(align,phrase);
+     if(t!=null){
+      cue.at={...(cue.at||{}),[lang]:t};
+      cue.clipHash={...(cue.clipHash||{}),[lang]:part.hash};
+      cue.verified={...(cue.verified||{}),[lang]:true};
+      cuesChanged=true;
+     }
+    }
+   }
+  }
+  if(cuesChanged){
+   const validated=validateStory(nextStory);
+   await env.DB.prepare("UPDATE versions SET story=? WHERE id=? AND status IN ('building','changes_requested')").bind(JSON.stringify(validated),v.id).run();
+  }
+ }catch{}
  // Preserve the successful recording before reporting a failed sibling request.
  const failed=results.find(r=>r.status==='rejected');if(failed?.status==='rejected')throw failed.reason;
  const after=await audioStatus(env,v);return {versionId:v.id,ready:after.ready,total:after.total,remaining:after.missing.length,previewPath:`/reader.html?preview=${v.id}`};

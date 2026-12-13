@@ -81,7 +81,7 @@ const signupPage=({invite='',username='',email='',error='',wipe=false,staleSessi
 const resetPage=(token='',error='',{wipe=false,staleSession=false}={})=>authShell('Reset password',`<h1>Reset password</h1><p>Choose a new password for your account.</p>${error?`<p class="err" role="alert">${esc(error)}</p>`:''}<form method="post" action="/reset"><input type="hidden" name="token" value="${esc(token)}"><label for="pw">New password (8+ characters)</label><input id="pw" type="password" name="password" autocomplete="new-password" minlength="8" autofocus required><button type="submit">Save new password</button></form><p class="alt"><a href="/login">Back to sign in</a></p>${wipe?wipeScript.replace('__STALE__',staleSession?'true':'false'):''}`);
 
 const publicRoot=resolve(root,'public');
-const shareStaticPaths=new Set(['/styles.css','/studio.css','/reader.js','/preferences.js','/ui.js','/paper-layers.js','/offline.js','/stories/little-red/scene.js']);
+const shareStaticPaths=new Set(['/styles.css','/studio.css','/reader.js','/scene-clock.js','/preferences.js','/ui.js','/paper-layers.js','/offline.js','/stories/little-red/scene.js']);
 const publicPwaPaths=new Set(['/manifest.webmanifest','/sw.js','/icons/icon-192.png','/icons/icon-512.png','/icons/apple-touch-icon.png']);
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json; charset=utf-8','.mp3':'audio/mpeg','.png':'image/png','.svg':'image/svg+xml'};
 

@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'papercraft-shell-v1';
+const SHELL_CACHE = 'papercraft-shell-v2';
 const DATA_CACHE = 'papercraft-catalog-v1';
 const STORY_PREFIX = 'papercraft-story-';
 const TMP_PREFIX = 'papercraft-tmp-';
@@ -8,6 +8,7 @@ const SHELL_ASSETS = [
   '/studio.css',
   '/library.js',
   '/reader.js',
+  '/scene-clock.js',
   '/preferences.js',
   '/ui.js',
   '/paper-layers.js',
