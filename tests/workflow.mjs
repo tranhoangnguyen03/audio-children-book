@@ -372,6 +372,9 @@ const voiced=applyEdit(editPages[0],{facets:['voice']},{summary:'Calmer Vietname
 const oldClips=await passages({...story,pages:[editPages[0]]}),newClips=await passages({...story,pages:[voiced]});
 assert.ok(newClips.filter(p=>p.language==='en').every(p=>oldClips.some(o=>o.hash===p.hash)));
 assert.ok(newClips.filter(p=>p.language==='vi').every(p=>!oldClips.some(o=>o.hash===p.hash)));
+const splitPage=applyEdit(editPages[0],{facets:['text','visuals','animation']},{summary:'Split into 3 moments.',content:{passages:{en:['Moment 1.','Moment 2.','Moment 3.'],vi:['Khoảnh khắc 1.','Khoảnh khắc 2.','Khoảnh khắc 3.']},actions:{en:['Next moment','Final moment'],vi:['Tiếp theo','Khoảnh khắc cuối']}},operations:[{op:'set',id:editPages[0].art.layers[0].id||'studio-layer-0',values:{fromBeat:0,toBeat:2}}]}).page;
+assert.equal(splitPage.passages.en.length,3);assert.equal(splitPage.actions.en.length,2);
+assert.throws(()=>applyEdit(editPages[0],{facets:['text']},{summary:'Split without animation scope.',content:{passages:{en:['Moment 1.','Moment 2.','Moment 3.'],vi:['Khoảnh khắc 1.','Khoảnh khắc 2.','Khoảnh khắc 3.']},actions:{en:['Next moment','Final moment'],vi:['Tiếp theo','Khoảnh khắc cuối']}}}),/animation scope/);
 // Ambiguous comments stop at a durable question without changing the version.
 const questionDraft=(await api('drafts/'+editDraft.id)).data;let questionCalls=0;
 globalThis.fetch=async()=>{questionCalls++;return modelAnswer({summary:'Need a narrator choice.',question:'Only Sarah is configured. Would you like calmer delivery from her?',tasks:[]});};
