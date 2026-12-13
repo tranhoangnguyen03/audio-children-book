@@ -128,8 +128,8 @@ export function applyEdit(page:any,task:any,patch:any){
 // Uses the existing worker's needsFrames protocol; no worker upgrade is required.
 export async function advanceEdit(env:any,j:any,input:any,save:(status?:string,error?:string|null)=>Promise<any>){
  const state=j.state,d=await getDraft(env,j.draft_id),base=await getVersion(env,j.request.versionId);
- const committed=await one(env,'SELECT id FROM versions WHERE id=?',j.id);
- if(committed){state.versionId=j.id;const saved=await getVersion(env,j.id),old=new Set((await passages(base.story)).map(p=>p.hash));state.audioHashes=(await passages(saved.story)).filter(p=>!old.has(p.hash)).map(p=>p.hash);state.phase='narration';delete state.outputs;return save();}
+ const committed=await one(env,'SELECT id,draft_id FROM versions WHERE id=?',j.id);
+ if(committed){insist(committed.draft_id===j.draft_id,'Version belongs to another story.',409);state.versionId=j.id;const saved=await getVersion(env,j.id),old=new Set((await passages(base.story)).map(p=>p.hash));state.audioHashes=(await passages(saved.story)).filter(p=>!old.has(p.hash)).map(p=>p.hash);state.phase='narration';delete state.outputs;return save();}
  insist(d.latest_version===base.id,'This story changed since the edit was submitted. Submit your direction against the latest version.',409);
  if(state.phase==='edit_plan'){
   const raw=await modelJSON(env,[{role:'system',content:plannerPrompt},{role:'user',content:JSON.stringify({comment:state.message,viewedPage:(j.request.contextPage??j.request.page??0)+1,source:d.brief.source,lockedQuotes:d.brief.signaturePhrases?.phrases||[],cast:d.brief.studio?.visual?.characters,pages:base.story.pages.map((p:any,i:number)=>({page:i+1,title:p.title,passages:p.passages,scene:d.brief.studio?.scenePages?.[i],narrationDelivery:p.narrationDelivery||{en:'warm',vi:'warm'},layers:editablePage(p).art.layers.map((l:any)=>({id:l.id,fromBeat:l.fromBeat,toBeat:l.toBeat,hasMotion:!!l.motion?.length,timed:l.fromTime!=null||l.toTime!=null,hasPivot:l.pivotX!=null||l.pivotY!=null,...(l.poseGroup?{poseGroup:l.poseGroup}:{})}))})),unbuiltPages:scriptsFor(d,base).length-base.story.pages.length})}]);

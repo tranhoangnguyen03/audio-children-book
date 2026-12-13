@@ -18,6 +18,16 @@ const SHELL_ASSETS = [
   '/icons/apple-touch-icon.png'
 ];
 
+function clearPrivateCaches() {
+  return caches.keys().then(keys =>
+    Promise.all(
+      keys
+        .filter(key => key === DATA_CACHE || key.startsWith(STORY_PREFIX))
+        .map(key => caches.delete(key))
+    )
+  );
+}
+
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(SHELL_CACHE).then(cache => cache.addAll(SHELL_ASSETS)).then(() => self.skipWaiting())
@@ -38,15 +48,7 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('message', event => {
   if (event.data?.type === 'CLEAR_ALL_OFFLINE') {
-    event.waitUntil(
-      caches.keys().then(keys =>
-        Promise.all(
-          keys
-            .filter(key => key === DATA_CACHE || key.startsWith(STORY_PREFIX))
-            .map(key => caches.delete(key))
-        )
-      )
-    );
+    event.waitUntil(clearPrivateCaches());
   }
 });
 
@@ -70,10 +72,10 @@ function isBypassPath(pathname) {
 
 async function serveRangeOrFull(cached, rangeHeader) {
   if (!rangeHeader) return cached;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+  if (!match || (!match[1] && !match[2])) return cached;
   const buf = await cached.arrayBuffer();
   const size = buf.byteLength;
-  const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
-  if (!match) return cached;
   const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2] || 0));
   const end = match[2] && match[1] ? Math.min(Number(match[2]), size - 1) : size - 1;
   if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= size) {
@@ -90,6 +92,11 @@ async function serveRangeOrFull(cached, rangeHeader) {
   });
 }
 
+function bestEffortPut(cacheName, key, res) {
+  const copy = res.clone();
+  caches.open(cacheName).then(cache => cache.put(key, copy)).catch(() => {});
+}
+
 self.addEventListener('fetch', event => {
   const { request } = event;
   if (request.method !== 'GET') return;
@@ -97,7 +104,7 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return;
   if (isBypassPath(url.pathname)) return;
 
-  // Audio clips: cache-first across favorited story buckets, supporting Range headers.
+  // Audio clips: cache-first from active user's downloaded favorites, supporting Range headers.
   if (url.pathname.startsWith('/api/audio/') || (url.pathname.startsWith('/stories/') && url.pathname.endsWith('.mp3'))) {
     event.respondWith(
       caches.match(url.pathname).then(cached => {
@@ -108,30 +115,33 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Story JSON package: network-first, fallback to cached favorited story bucket.
+  // Story JSON package: network-first; fall back to cached favorite only on network failure.
   if (url.pathname.startsWith('/api/stories/') || (url.pathname.startsWith('/stories/') && url.pathname.endsWith('.json'))) {
     event.respondWith(
-      fetch(request).catch(async () => {
-        const cached = await caches.match(url.pathname);
-        if (cached) return cached;
-        return new Response(JSON.stringify({ error: 'Offline and story not saved locally.' }), {
-          status: 503,
-          headers: { 'Content-Type': 'application/json' }
-        });
-      })
+      fetch(request)
+        .then(res => {
+          if (res.status === 401) void clearPrivateCaches();
+          return res;
+        })
+        .catch(async () => {
+          const cached = await caches.match(url.pathname);
+          if (cached) return cached;
+          return new Response(JSON.stringify({ error: 'Offline and story not saved locally.' }), {
+            status: 503,
+            headers: { 'Content-Type': 'application/json' }
+          });
+        })
     );
     return;
   }
 
-  // Catalog and session identity: network-first, fallback to DATA_CACHE.
+  // Catalog and session identity: network-first; best-effort write never breaks valid network response.
   if (url.pathname === '/api/catalog' || url.pathname === '/api/me') {
     event.respondWith(
       fetch(request)
-        .then(async res => {
-          if (res.ok && !res.redirected) {
-            const cache = await caches.open(DATA_CACHE);
-            await cache.put(url.pathname, res.clone());
-          }
+        .then(res => {
+          if (res.status === 401) void clearPrivateCaches();
+          else if (res.ok && !res.redirected) bestEffortPut(DATA_CACHE, url.pathname, res);
           return res;
         })
         .catch(async () => {
@@ -146,18 +156,18 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Bookshelf and reader navigation: network-first, store authenticated HTML under canonical path.
+  // Bookshelf and reader navigation: network-first; best-effort HTML shell caching.
   const isNav = request.mode === 'navigate' && (url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/reader.html');
   if (isNav) {
     if (url.searchParams.has('share') || url.searchParams.has('preview')) return;
     const canonical = url.pathname === '/' ? '/index.html' : url.pathname;
     event.respondWith(
       fetch(request)
-        .then(async res => {
+        .then(res => {
           const finalPath = new URL(res.url || request.url).pathname;
-          if (res.ok && !res.redirected && finalPath !== '/login' && res.headers.get('Content-Type')?.includes('text/html')) {
-            const cache = await caches.open(SHELL_CACHE);
-            await cache.put(canonical, res.clone());
+          if (res.status === 401 || finalPath === '/login') void clearPrivateCaches();
+          else if (res.ok && !res.redirected && res.headers.get('Content-Type')?.includes('text/html')) {
+            bestEffortPut(SHELL_CACHE, canonical, res);
           }
           return res;
         })
@@ -175,11 +185,8 @@ self.addEventListener('fetch', event => {
   if (SHELL_ASSETS.includes(url.pathname)) {
     event.respondWith(
       fetch(request)
-        .then(async res => {
-          if (res.ok && !res.redirected) {
-            const cache = await caches.open(SHELL_CACHE);
-            await cache.put(url.pathname, res.clone());
-          }
+        .then(res => {
+          if (res.ok && !res.redirected) bestEffortPut(SHELL_CACHE, url.pathname, res);
           return res;
         })
         .catch(async () => {

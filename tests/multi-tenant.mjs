@@ -7,6 +7,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { openStore, root } from '../selfhost/storage.mjs';
+import { exportLocal, importArchive } from '../selfhost/archive.mjs';
 import { story } from '../samples/lantern.mjs';
 import { passages } from '../dist/selfhost/story.mjs';
 
@@ -112,8 +113,16 @@ try {
   }
   assert.equal((await login('nguyen', 'wrong-pw-10', { 'X-Forwarded-For': '203.0.113.9' })).status, 429);
 
-  // Admin logs back in cleanly from normal IP
-  const adminCookie = (await login('nguyen', password)).headers.get('set-cookie').split(';')[0];
+  // Admin logs back in cleanly from normal IP + sanitized backslash redirect check
+  const adminLoginRes = await fetch(origin + '/login', {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { Origin: origin, 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ identifier: 'nguyen', password, next: '/\\evil.example' })
+  });
+  assert.equal(adminLoginRes.status, 303);
+  assert.equal(adminLoginRes.headers.get('location'), '/');
+  const adminCookie = adminLoginRes.headers.get('set-cookie').split(';')[0];
 
   // 3. Invite creation & signup (reject invalid code, reserved alias, duplicate email/user, and exhausted invite)
   const badSignup = await fetch(origin + '/signup', {
@@ -190,6 +199,10 @@ try {
   assert.equal((await req(`/api/drafts/${adminDraft.id}/readiness`, { cookie: aliceCookie })).status, 404);
   assert.equal((await req(`/api/versions/${adminVid}`, { cookie: aliceCookie })).status, 404);
   assert.equal((await req(`/api/stories/${adminDraft.id}`, { cookie: aliceCookie })).status, 404);
+  assert.equal((await req(`/api/audio/${adminParts[0].hash}.mp3`, { cookie: aliceCookie })).status, 404);
+  assert.equal((await req(`/api/audio/${adminParts[0].hash}.mp3`, { cookie: adminCookie })).status, 200);
+  assert.equal((await fetch(origin + `/api/audio/${adminParts[0].hash}.mp3`, { headers: { Cookie: adminCookie, Range: 'bytes=9999999-' } })).status, 416);
+  assert.equal((await fetch(origin + `/api/drafts/${adminDraft.id}/share`, { method: 'HEAD', headers: { Cookie: adminCookie } })).status, 405);
   assert.equal((await req(`/api/drafts/${adminDraft.id}/unpublish`, { method: 'POST', cookie: aliceCookie, body: { versionId: adminVid }, headers: { 'X-Parent-Review': 'unpublish-version' } })).status, 404);
   const aliceMcpList = await req('/mcp', {
     method: 'POST',
@@ -210,6 +223,7 @@ try {
   assert.ok(pkgJson.audioFiles['en-0-0'].startsWith(`/api/shared/${shareToken}/audio/`));
   const sharedAudio = await fetch(origin + pkgJson.audioFiles['en-0-0']);
   assert.equal(sharedAudio.status, 200);
+  assert.equal(sharedAudio.headers.get('cache-control'), 'no-store');
   assert.deepEqual(Buffer.from(await sharedAudio.arrayBuffer()), sampleMp3);
   const sharedRange = await fetch(origin + pkgJson.audioFiles['en-0-0'], { headers: { Range: 'bytes=2-9' } });
   assert.equal(sharedRange.status, 206);
@@ -281,7 +295,29 @@ try {
   assert.equal((await req('/api/me', { cookie: newAliceCookie })).status, 401);
   assert.equal((await login('alice', 'alice-new-password-456')).status, 401);
 
-  console.log('PASS: aliases (nguyen/giang/bamemeo), 30d cookies, logout, rate limit, invite signup, cross-tenant isolation, scoped share links + ranges + revoke, worker usage attribution, one-time reset, and user disable.');
+  // 7. Race test single-use invite + v2 archive export/import preserves Alice & usage
+  const raceInv = (await req('/api/admin/invites', { method: 'POST', cookie: adminCookie, body: { maxUses: 1, note: 'race' } })).json;
+  const raceResults = await Promise.all([
+    fetch(origin + '/signup', { method: 'POST', redirect: 'manual', headers: { Origin: origin, 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ invite: raceInv.code, username: 'racer1', email: '', password: 'racer-password-1' }) }),
+    fetch(origin + '/signup', { method: 'POST', redirect: 'manual', headers: { Origin: origin, 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ invite: raceInv.code, username: 'racer2', email: '', password: 'racer-password-2' }) })
+  ]);
+  assert.equal(raceResults.filter(r => r.status === 303).length, 1);
+  assert.equal(raceResults.filter(r => r.status === 409 || r.status === 400).length, 1);
+
+  await stop(server);
+  server = null;
+  const mtArchive = join(temp, 'mt-archive');
+  const mtRestored = join(temp, 'mt-restored');
+  exportLocal(data, mtArchive);
+  importArchive(mtArchive, mtRestored);
+  const rStore = openStore(mtRestored);
+  const rAlice = rStore.sqlite.prepare("SELECT id FROM users WHERE username='alice'").get();
+  assert.ok(rAlice);
+  assert.equal(rStore.sqlite.prepare('SELECT count(*) AS n FROM drafts WHERE user_id=?').get(rAlice.id).n, 1);
+  assert.ok(rStore.sqlite.prepare('SELECT count(*) AS n FROM usage_events WHERE user_id=?').get(rAlice.id).n >= 2);
+  rStore.close();
+
+  console.log('PASS: aliases (nguyen/giang/bamemeo), 30d cookies, logout, rate limit, invite signup + race protection, cross-tenant audio/draft isolation, scoped share links + ranges + revoke, worker usage attribution, one-time reset, user disable, and multi-tenant archive round-trip.');
 } finally {
   await stop(worker);
   await stop(server);

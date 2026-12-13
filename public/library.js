@@ -1,16 +1,22 @@
 import {loadCatalog, loadStory, preferredLanguage, readPreference, writePreference, canSaveOnDevice} from './preferences.js';
 import {ui} from './ui.js';
-import {registerPWA, isStoryOffline, cacheFavoriteStory, removeOfflineStory, syncFavoriteCaches, clearOfflineData, isIosSafariNotStandalone} from './offline.js';
+import {registerPWA, ensureAccountScope, isStoryOffline, cacheFavoriteStory, removeOfflineStory, syncFavoriteCaches, clearOfflineData, isIosSafariNotStandalone} from './offline.js';
 
 registerPWA();
 const $ = id => document.getElementById(id);
 let language = preferredLanguage();
 let favoritesOnly = false;
 const downloadState = new Map();
-const [catalog, me] = await Promise.all([
+const [catalog, meState] = await Promise.all([
   loadCatalog().catch(() => null),
-  fetch('/api/me').then(r => r.ok ? r.json() : null).catch(() => null)
+  fetch('/api/me').then(async r => r.status === 401 ? { expired: true, user: null } : { expired: false, user: r.ok ? await r.json().catch(() => null) : null }).catch(() => ({ expired: false, user: null }))
 ]);
+if (meState.expired) {
+  await clearOfflineData(true);
+  location.href = '/login';
+}
+const me = meState.user;
+if (me?.id) await ensureAccountScope(me.id);
 const coverCanvases = new Map();
 const sceneModules = new Map();
 
@@ -218,8 +224,15 @@ $('vietnamese').onclick = () => changeLanguage('vi');
 $('all').onclick = () => { favoritesOnly = false; render(); };
 $('favorites').onclick = () => { favoritesOnly = true; render(); };
 $('logout-btn').onclick = async () => {
-  await clearOfflineData().catch(() => {});
-  fetch('/logout', { method: 'POST', headers: { Accept: 'application/json' } }).then(() => { location.href = '/login'; }).catch(() => {});
+  try {
+    const res = await fetch('/logout', { method: 'POST', headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error();
+    await clearOfflineData(false);
+    location.href = '/login';
+  } catch {
+    $('shelf-status').textContent = ui[language].logoutFailed;
+    $('shelf-status').hidden = false;
+  }
 };
 window.addEventListener('online', render);
 window.addEventListener('offline', render);
@@ -227,7 +240,7 @@ window.addEventListener('pageshow', render);
 window.addEventListener('storage', render);
 render();
 void syncFavoriteCaches(catalog, (id, state) => {
-  if (state.status === 'ready') downloadState.delete(id);
+  if (state.status === 'ready' || state.status === 'cancelled') downloadState.delete(id);
   else downloadState.set(id, state);
   render();
 });

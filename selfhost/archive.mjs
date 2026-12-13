@@ -3,7 +3,8 @@ import {resolve,join,dirname} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {openStore,root} from './storage.mjs';
-const tables=['drafts','versions','feedback','narration'];
+const requiredTables=['drafts','versions','feedback','narration'];
+const tables=['users','user_aliases','invites','drafts','versions','feedback','narration','usage_events'];
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 const validHash=hash=>typeof hash==='string'&&/^[0-9a-f]{64}$/.test(hash);
 function destination(path){const dest=resolve(path);if(existsSync(dest))throw Error('Destination must not exist: '+dest);mkdirSync(dirname(dest),{recursive:true});const temp=dest+'.partial-'+randomUUID();mkdirSync(join(temp,'audio'),{recursive:true,mode:0o700});return {dest,temp};}
@@ -14,25 +15,33 @@ export function exportLocal(dataDir,target){
  try{
   store.sqlite.exec('BEGIN');
   if(store.sqlite.prepare("SELECT count(*) AS n FROM studio_jobs WHERE status IN ('queued','running')").get().n)throw Error('Finish or stop pending jobs before export. In-flight jobs are not portable.');
-  const bundle={format:'papercraft-workspace',version:1,createdAt:new Date().toISOString(),tables:Object.fromEntries(tables.map(t=>[t,store.sqlite.prepare('SELECT * FROM '+t).all()])),audio:[]};
+  const bundle={format:'papercraft-workspace',version:2,createdAt:new Date().toISOString(),tables:Object.fromEntries(tables.map(t=>[t,store.sqlite.prepare('SELECT * FROM '+t).all()])),audio:[]};
   for(const {hash} of bundle.tables.narration){if(!validHash(hash))throw Error('Invalid recording hash');const bytes=readFileSync(join(dataDir,'audio',hash+'.mp3'));writeFileSync(join(out.temp,'audio',hash+'.mp3'),bytes,{mode:0o600});bundle.audio.push({hash,sha256:digest(bytes),size:bytes.length});}
   store.sqlite.exec('COMMIT');return finish(bundle,out);
  }catch(e){rmSync(out.temp,{recursive:true,force:true});throw e;}finally{store.close();}
 }
 export function importArchive(source,target){
  const bundle=JSON.parse(readFileSync(join(source,'manifest.json'),'utf8'));
- if(bundle.format!=='papercraft-workspace'||bundle.version!==1||!bundle.tables||!Array.isArray(bundle.audio))throw Error('Unsupported archive');
- for(const table of tables)if(!Array.isArray(bundle.tables[table]))throw Error('Missing table '+table);
+ if(bundle.format!=='papercraft-workspace'||![1,2].includes(bundle.version)||!bundle.tables||!Array.isArray(bundle.audio))throw Error('Unsupported archive');
+ for(const table of requiredTables)if(!Array.isArray(bundle.tables[table]))throw Error('Missing table '+table);
+ const importTables=tables.filter(t=>Array.isArray(bundle.tables[t]));
  const audio=new Map();for(const entry of bundle.audio){if(!validHash(entry.hash)||audio.has(entry.hash))throw Error('Invalid or duplicate audio entry');const bytes=readFileSync(join(source,'audio',entry.hash+'.mp3'));if(bytes.length!==entry.size||digest(bytes)!==entry.sha256)throw Error('Audio checksum failed: '+entry.hash);audio.set(entry.hash,bytes);}
  for(const row of bundle.tables.narration)if(!audio.has(row.hash))throw Error('Missing cached recording: '+row.hash);
  const out=destination(target);let store;
  try{
   store=openStore(out.temp);store.sqlite.exec('BEGIN; PRAGMA defer_foreign_keys=ON;');
-  for(const table of tables){const info=store.sqlite.prepare('PRAGMA table_info('+table+')').all(),columns=info.map(c=>c.name);for(const row of bundle.tables[table]){
+  for(const table of importTables){const info=store.sqlite.prepare('PRAGMA table_info('+table+')').all(),columns=info.map(c=>c.name);for(const row of bundle.tables[table]){
    if(Object.keys(row).some(k=>!columns.includes(k))||info.some(c=>!(c.name in row)&&c.notnull&&c.dflt_value===null))throw Error('Invalid columns in '+table);
    const present=columns.filter(k=>k in row);
    store.sqlite.prepare('INSERT INTO '+table+' ('+present.join(',')+') VALUES ('+present.map(()=>'?').join(',')+')').run(...present.map(k=>row[k]));
   }}
+  if(Array.isArray(bundle.tables.users)){
+   const orphan=store.sqlite.prepare('SELECT d.id FROM drafts d WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id=d.user_id)').get();
+   if(orphan)throw Error('Draft references missing user: '+orphan.id);
+  }else{
+   const nonAdmin=store.sqlite.prepare("SELECT id FROM drafts WHERE user_id!='admin'").get();
+   if(nonAdmin)throw Error('Legacy archive cannot restore non-admin drafts without users table');
+  }
   // Draft version pointers have no SQL foreign key; check them explicitly before accepting the archive.
   const bad=store.sqlite.prepare('SELECT id FROM drafts d WHERE (latest_version IS NOT NULL AND NOT EXISTS(SELECT 1 FROM versions v WHERE v.id=d.latest_version AND v.draft_id=d.id)) OR (published_version IS NOT NULL AND NOT EXISTS(SELECT 1 FROM versions v WHERE v.id=d.published_version AND v.draft_id=d.id))').get();
   if(bad)throw Error('Invalid saved version reference');

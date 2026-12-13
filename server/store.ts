@@ -23,15 +23,21 @@ export async function saveBrief(env:any,input:any){
  const d=await getDraft(env,input.draftId);insist(input.briefRevision===d.brief_revision,'The brief changed. Reload it before saving.',409);
  const brief={...d.brief,...input.brief,languages:['en','vi'],narration:'female'};text(brief.idea,'Idea');
  const title=text(input.title||d.title,'Title',200);
- const result=await env.DB.prepare('UPDATE drafts SET title=?,brief=?,brief_revision=brief_revision+1,updated_at=? WHERE id=? AND brief_revision=?').bind(title,JSON.stringify(brief),now(),d.id,input.briefRevision).run();insist(result.meta.changes===1,'The brief changed. Reload before saving.',409);return getDraft(env,d.id);
+ const lease=env.jobLease;
+ const result=lease
+  ?await env.DB.prepare('UPDATE drafts SET title=?,brief=?,brief_revision=brief_revision+1,updated_at=? WHERE id=? AND brief_revision=? AND EXISTS (SELECT 1 FROM studio_jobs WHERE id=? AND lease_token=? AND lease_until>?)').bind(title,JSON.stringify(brief),now(),d.id,input.briefRevision,lease.id,lease.token,Date.now()).run()
+  :await env.DB.prepare('UPDATE drafts SET title=?,brief=?,brief_revision=brief_revision+1,updated_at=? WHERE id=? AND brief_revision=?').bind(title,JSON.stringify(brief),now(),d.id,input.briefRevision).run();
+ insist(result.meta.changes===1,lease?'Worker lease expired.':'The brief changed. Reload before saving.',lease?409:409);return getDraft(env,d.id);
 }
 export async function saveVersion(env:any,input:any){
  const d=await getDraft(env,input.draftId);insist((input.baseVersionId||null)===d.latest_version&&input.briefRevision===d.brief_revision,'This draft changed. Read the latest draft before saving a new version.',409);
- const story=validateStory(input.story),versionId=id(),number=(d.versions[0]?.number||0)+1,date=now();
+ const story=validateStory(input.story),versionId=id(),number=(d.versions[0]?.number||0)+1,date=now(),lease=env.jobLease;
  const result=await env.DB.batch([
-  env.DB.prepare('INSERT INTO versions (id,draft_id,number,brief_revision,story,notes,created_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM drafts WHERE id=? AND latest_version IS ? AND brief_revision=?)').bind(versionId,d.id,number,d.brief_revision,JSON.stringify(story),text(input.notes||'First draft','Version notes',4000),date,d.id,d.latest_version,d.brief_revision),
+  lease
+   ?env.DB.prepare('INSERT INTO versions (id,draft_id,number,brief_revision,story,notes,created_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM drafts WHERE id=? AND latest_version IS ? AND brief_revision=?) AND EXISTS (SELECT 1 FROM studio_jobs WHERE id=? AND lease_token=? AND lease_until>?)').bind(versionId,d.id,number,d.brief_revision,JSON.stringify(story),text(input.notes||'First draft','Version notes',4000),date,d.id,d.latest_version,d.brief_revision,lease.id,lease.token,Date.now())
+   :env.DB.prepare('INSERT INTO versions (id,draft_id,number,brief_revision,story,notes,created_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM drafts WHERE id=? AND latest_version IS ? AND brief_revision=?)').bind(versionId,d.id,number,d.brief_revision,JSON.stringify(story),text(input.notes||'First draft','Version notes',4000),date,d.id,d.latest_version,d.brief_revision),
   env.DB.prepare('UPDATE drafts SET latest_version=?,updated_at=? WHERE id=? AND EXISTS (SELECT 1 FROM versions WHERE id=?)').bind(versionId,date,d.id,versionId)
- ]);insist(result[0].meta.changes===1,'A newer version arrived. Read the draft again.',409);
+ ]);insist(result[0].meta.changes===1,lease?'Worker lease expired.':'A newer version arrived. Read the draft again.',409);
  await recordUsage(env,{userId:d.user_id||currentUser(env).id,draftId:d.id,jobId:env.usageJobId||null,kind:'version',units:1});
  return {draftId:d.id,versionId,number,previewPath:`/reader.html?preview=${versionId}`,message:'Saved as an unpublished version. Generate narration, inspect the preview, then record the review.'};
 }
@@ -125,6 +131,20 @@ export async function sharedAudioAllowed(env:any,token:string,hash:string){
  if(!d)return false;
  const v=await one(env,'SELECT story FROM versions WHERE id=?',d.published_version);if(!v)return false;
  return (await passages(JSON.parse(v.story))).some((p:any)=>p.hash===hash);
+}
+const versionHashes=new Map<string,Set<string>>();
+export async function userOwnsAudio(env:any,userId:string,hash:string){
+ if(!/^[0-9a-f]{64}$/.test(hash))return false;
+ const versions=await rows(env,'SELECT v.id,v.story FROM versions v JOIN drafts d ON d.id=v.draft_id WHERE d.user_id=?',userId);
+ for(const v of versions as any[]){
+  let set=versionHashes.get(v.id);
+  if(!set){
+   set=new Set((await passages(JSON.parse(v.story))).map((p:any)=>p.hash));
+   versionHashes.set(v.id,set);
+  }
+  if(set.has(hash))return true;
+ }
+ return false;
 }
 export async function storyPackage(env:any,v:any){
  const parts=await passages(v.story);const audioFiles:any={};for(const p of parts)audioFiles[`${p.language}-${p.page}-${p.beat}`]=`/api/audio/${p.hash}.mp3`;

@@ -75,6 +75,7 @@ try{
  for(const old of before.versions)assert.ok((await api('versions/'+old.id)).story);
  const audio=await fetch(origin+'/api/audio/'+hash+'.mp3',{headers:{Authorization:auth}});assert.deepEqual(Buffer.from(await audio.arrayBuffer()),recording);
  const range=await fetch(origin+'/api/audio/'+hash+'.mp3',{headers:{Authorization:auth,Range:'bytes=5-14'}});assert.equal(range.status,206);assert.deepEqual(Buffer.from(await range.arrayBuffer()),recording.subarray(5,15));
+ const badRange=await fetch(origin+'/api/audio/'+hash+'.mp3',{headers:{Authorization:auth,Range:'bytes=9999999-'}});assert.equal(badRange.status,416);assert.ok(badRange.headers.get('content-range')?.startsWith('bytes */'));
  await stop(server);server=null;await start(join(temp,'remote-restored'));assert.deepEqual(await api('drafts/'+draft.id),before);
  console.log('PASS: private standalone HTTP server; queued edit survives server restart; real Node worker/native frames; scoped revision; cached audio; separate review/publication; local and HTTP export/import preserve all versions and publication; audio bytes/ranges; corrupt archive and overwrite rejected. No external providers or production requests.');
 }finally{await stop(worker);await stop(server);rmSync(temp,{recursive:true,force:true});}

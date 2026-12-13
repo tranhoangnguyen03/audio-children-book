@@ -188,7 +188,7 @@ $('brief-cancel').onclick=()=>$('brief-editor').close();
 $('brief-edit-form').onsubmit=e=>{e.preventDefault();act(e.submitter,async()=>{const values=Object.fromEntries(new FormData(e.target));await api('drafts/'+draft.id+'/brief',{method:'PUT',body:JSON.stringify({briefRevision:draft.brief_revision,title:values.title,brief:values})});$('brief-editor').close();await reload();notice('Story brief saved. Discuss any plot or source changes before the next build.');});};
 $('new-draft').onclick=()=>{if(canLeave()){dirty=false;wizardStep=0;history.pushState({},'','/studio.html');wizardRender();}};
 if($('admin-btn'))$('admin-btn').onclick=()=>{if(canLeave()){dirty=false;history.pushState({},'','/studio.html?admin=1');renderAdmin().catch(e=>notice(e.message));}};
-if($('logout-btn'))$('logout-btn').onclick=async()=>{await clearOfflineData().catch(()=>{});fetch('/logout',{method:'POST',headers:{Accept:'application/json'}}).then(()=>{location.href='/login';}).catch(()=>{});};
+if($('logout-btn'))$('logout-btn').onclick=async()=>{try{const r=await fetch('/logout',{method:'POST',headers:{Accept:'application/json'}});if(!r.ok)throw Error();await clearOfflineData(false);location.href='/login';}catch{notice('Could not sign out cleanly. Check your connection and try again.');}};
 window.addEventListener('beforeunload',e=>{if(dirty||generating&&!durableEnabled){e.preventDefault();e.returnValue='';}});
 window.addEventListener('popstate',()=>init().catch(e=>notice(e.message)));
 async function init(){

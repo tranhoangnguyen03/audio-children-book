@@ -36,6 +36,11 @@ export async function authenticateUser(env:any,identifier:string,password:string
  if(!user||user.disabled||!verifyPassword(String(password||''),user.password_hash))return null;
  return {id:user.id,username:user.username,email:user.email,role:user.role};
 }
+export async function verifyAdminBearer(env:any,password:string){
+ const row=await qOne(env,"SELECT id,username,email,role,disabled,password_hash FROM users WHERE id='admin'");
+ if(!row||row.disabled||!verifyPassword(String(password||''),row.password_hash))return null;
+ return {id:row.id,username:row.username,email:row.email,role:row.role};
+}
 export async function createSession(env:any,userId:string){
  const id=randomBytes(32).toString('base64url'),created=now(),expiresAt=new Date(Date.now()+30*86400*1000).toISOString();
  await env.DB.prepare('INSERT INTO sessions (id,user_id,expires_at,created_at) VALUES (?,?,?,?)').bind(id,userId,expiresAt,created).run();
@@ -74,8 +79,8 @@ export async function signupWithInvite(env:any,input:any){
  insist(!conflictAlias,'That username is reserved.',409);
  const userId=randomUUID(),date=now(),hash=hashPassword(password);
  const writes=await env.DB.batch([
-  env.DB.prepare('UPDATE invites SET uses=uses+1 WHERE code=? AND revoked=0 AND uses<max_uses').bind(code),
-  env.DB.prepare("INSERT INTO users (id,username,email,password_hash,role,disabled,created_at,updated_at) SELECT ?,?,?,?,'user',0,?,? WHERE EXISTS (SELECT 1 FROM invites WHERE code=? AND revoked=0 AND uses<=max_uses)").bind(userId,username,email,hash,date,date,code)
+  env.DB.prepare("INSERT INTO users (id,username,email,password_hash,role,disabled,created_at,updated_at) SELECT ?,?,?,?,'user',0,?,? WHERE EXISTS (SELECT 1 FROM invites WHERE code=? AND revoked=0 AND uses<max_uses)").bind(userId,username,email,hash,date,date,code),
+  env.DB.prepare('UPDATE invites SET uses=uses+1 WHERE code=? AND revoked=0 AND uses<max_uses AND EXISTS (SELECT 1 FROM users WHERE id=?)').bind(code,userId)
  ]);
  insist(writes[0].meta.changes===1&&writes[1].meta.changes===1,'Invite could not be redeemed. Check code availability.',409);
  return {id:userId,username,email,role:'user'};
@@ -114,8 +119,8 @@ export async function completePasswordReset(env:any,token:string,newPassword:str
  insist(row&&!row.used_at&&Date.parse(row.expires_at)>Date.now(),'Reset link is invalid or expired.',400);
  const date=now(),hash=hashPassword(pw);
  const writes=await env.DB.batch([
-  env.DB.prepare('UPDATE password_resets SET used_at=? WHERE token=? AND used_at IS NULL').bind(date,row.token),
-  env.DB.prepare('UPDATE users SET password_hash=?,updated_at=? WHERE id=? AND EXISTS (SELECT 1 FROM password_resets WHERE token=? AND used_at=?)').bind(hash,date,row.user_id,row.token,date)
+  env.DB.prepare('UPDATE users SET password_hash=?,updated_at=? WHERE id=? AND EXISTS (SELECT 1 FROM password_resets WHERE token=? AND used_at IS NULL)').bind(hash,date,row.user_id,row.token),
+  env.DB.prepare('UPDATE password_resets SET used_at=? WHERE token=? AND used_at IS NULL').bind(date,row.token)
  ]);
  insist(writes[0].meta.changes===1&&writes[1].meta.changes===1,'Reset link was already used.',409);
  await deleteUserSessions(env,row.user_id);

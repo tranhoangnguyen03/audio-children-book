@@ -70,9 +70,10 @@ export async function generateCheckpoint(env:any,input:any){
      if(job.partial.pages[key]){reportPages('Reusing saved page '+(index+1));return;}
      const started=Date.now(),state=pageProgress[offset];
      try{
+     const rebuild=d.brief.studio?.decisions?.batches?.status==='outdated';
      const prevIndex=index-1;
-     const prevSource=prevIndex>=0?(job.partial.pages[String(prevIndex)]||v?.story.pages[prevIndex]||(page>0?v?.story.pages[page-1]:null)):null;
-     const prevNum=prevSource?(job.partial.pages[String(prevIndex)]||v?.story.pages[prevIndex]?prevIndex+1:page):null;
+     const prevSource=prevIndex>=0?(job.partial.pages[String(prevIndex)]||(!rebuild?(v?.story.pages[prevIndex]||(page>0?v?.story.pages[page-1]:null)):null)):null;
+     const prevNum=prevSource?(job.partial.pages[String(prevIndex)]||(!rebuild&&v?.story.pages[prevIndex])?prevIndex+1:page):null;
      const ctx={...context,request:{...context.request,page:index+1,count:1},previousPage:prevSource?{page:prevNum,...prevSource}:undefined,existingPages:v?.story.pages[index]?[{page:index+1,...v.story.pages[index]}]:undefined};
      const frames=[...(input.referenceFrames||[]),...(input.frames||[]).filter((f:any)=>f.label.startsWith('Page '+(index+1)+','))];
      const format=reviseArt?batchRevisionFormat+'\nFor THIS request revise only page '+(index+1)+'. Return pageEdits:[] if this page does not need changes.':stageFormats.batches+'\nFor THIS request return pages containing EXACTLY ONE page: page '+(index+1)+'. The parent reviews the planned batch; other pages are prepared separately.';

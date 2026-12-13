@@ -19,6 +19,7 @@ export async function enqueueJob(env:any,input:any){
  insist(['story','scenes','style','batches','narration','edit'].includes(input.stage),'Choose a creative checkpoint.');
  insist(typeof input.requestId==='string'&&/^[a-zA-Z0-9-]{16,80}$/.test(input.requestId),'Invalid job request.');
  if(input.stage==='narration'){const v=await getVersion(env,input.versionId);insist(v.draft_id===d.id,'Version belongs to another story.',409);}
+ if(input.stage==='batches'&&input.reuse&&input.versionId){const v=await getVersion(env,input.versionId);insist(v.draft_id===d.id,'Version belongs to another story.',409);}
  if(input.stage==='edit'){
   insist(typeof input.message==='string'&&input.message.trim().length>0&&input.message.length<=4000,'Describe the change in up to 4000 characters.');
   const v=await getVersion(env,input.versionId);insist(v.draft_id===d.id&&v.id===d.latest_version,'Edit the latest saved version.',409);
@@ -58,7 +59,7 @@ export async function workerAction(env:any,action:string,input:any){
  if(state.retryAt&&Date.now()<state.retryAt)return {waiting:true};
  delete state.retryAt;
  const ownerRow=await one(env,'SELECT user_id FROM drafts WHERE id=?',j.draft_id);
- const wEnv={...env,isWorker:true,usageUserId:ownerRow?.user_id||'admin',usageDraftId:j.draft_id,usageJobId:j.id};
+ const wEnv={...env,isWorker:true,usageUserId:ownerRow?.user_id||'admin',usageDraftId:j.draft_id,usageJobId:j.id,jobLease:{id:j.id,token:input.token}};
  try{
   let d=await getDraft(wEnv,j.draft_id);
   if(state.phase.startsWith('storyboard_'))return await advanceStoryRevision(wEnv,j,save);
@@ -70,9 +71,10 @@ export async function workerAction(env:any,action:string,input:any){
     if(prior?.status==='running'&&Date.now()-Date.parse(prior.updatedAt||prior.startedAt)<330000)return {waiting:true};
     let referenceFrames:any[]|undefined;
     if(request.stage==='batches'&&!state.frames){
+     const isRebuild=d.brief.studio?.decisions?.batches?.status==='outdated';
      const protoPages=d.brief.studio?.visual?.prototypeStory?.pages||[];
-     const prevVersion=request.page>0&&d.latest_version?await getVersion(wEnv,d.latest_version):null;
-     const prevPage=request.page>0&&prevVersion?.story?.pages?.[request.page-1]?prevVersion.story.pages[request.page-1]:null;
+     const prevVersion=!isRebuild&&request.page>0&&d.latest_version?await getVersion(wEnv,d.latest_version):null;
+     const prevPage=prevVersion?.story?.pages?.[request.page-1]?prevVersion.story.pages[request.page-1]:null;
      const refPages=[...protoPages,...(prevPage?[prevPage]:[])];
      if(refPages.length){
       if(!input.frames)return {needsFrames:true,story:{title:{en:d.title,vi:d.title},description:{en:'Visual continuity references',vi:'Visual continuity references'},renderer:'paper-layers',pages:refPages}};
@@ -105,7 +107,8 @@ export async function workerAction(env:any,action:string,input:any){
    else{state.round++;state.phase='generate';state.message='Correct these issues from the rendered illustration review without changing approved narration: '+qa.issues.join('; ');state.frames=input.frames;}
   }
   if(state.phase==='narration'){
-   const v=await getVersion(wEnv,state.versionId),audio=await audioStatus(wEnv,v);
+   const v=await getVersion(wEnv,state.versionId);insist(v.draft_id===j.draft_id,'Version belongs to another story.',409);
+   const audio=await audioStatus(wEnv,v);
    const relevant=request.stage==='edit'?audio.parts.filter((p:any)=>(state.audioHashes||[]).includes(p.hash)):audio.parts;
    const missing=new Set(audio.missing.map((p:any)=>p.hash));
    state.audio={ready:relevant.filter((p:any)=>!missing.has(p.hash)).length,total:relevant.length};

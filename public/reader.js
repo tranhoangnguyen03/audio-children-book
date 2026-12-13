@@ -2,8 +2,6 @@ import {loadCatalog, loadStory, loadPreview, preferredLanguage, readPreference, 
 import {ui} from './ui.js';
 import {registerPWA} from './offline.js';
 
-registerPWA();
-
 const $ = id => document.getElementById(id);
 const audio = $('narration');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -22,6 +20,7 @@ let completed = false;
 const params = new URLSearchParams(location.search);
 const previewId = params.get('preview');
 const shareToken = params.get('share');
+if (!shareToken && !previewId) registerPWA();
 
 function saveProgress() {
   if (previewId) return;
@@ -146,6 +145,7 @@ function renderText() {
   $('count').textContent = (page + 1) + ' / ' + story.pages.length;
   $('count').setAttribute('aria-label', text.progress(page + 1, story.pages.length));
   $('words').textContent = current.passages[language][beat];
+  $('words').scrollTop = 0;
   $('art').setAttribute('aria-label', current.title[language] + '. ' + current.passages[language][beat]);
   $('back').textContent = text.back;
   $('back').hidden = page === 0 && beat === 0;
@@ -224,7 +224,12 @@ function advance() {
     completed = true;
     saveProgress();
     stopReading();
-    if(previewId){$('next').textContent='Preview complete';$('next').disabled=true;$('restart').hidden=false;return;}
+    if (previewId || shareToken) {
+      $('next').textContent = previewId ? 'Preview complete' : ui[language].storyComplete;
+      $('next').disabled = true;
+      $('restart').hidden = false;
+      return;
+    }
     location.href = './';
     return;
   }
@@ -336,7 +341,7 @@ try {
     } catch {}
   }
   window.addEventListener('keydown', e => {
-    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
     const tag = e.target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (e.key === 'ArrowRight') {

@@ -5,7 +5,7 @@ import {readFile,stat} from 'node:fs/promises';
 import {resolve,extname,sep} from 'node:path';
 import {timingSafeEqual} from 'node:crypto';
 import {openStore,root} from './storage.mjs';
-import {ensureFounderAdmin,authenticateUser,createSession,getSessionUser,deleteSession,signupWithInvite,completePasswordReset} from '../dist/selfhost/auth.mjs';
+import {ensureFounderAdmin,authenticateUser,verifyAdminBearer,createSession,getSessionUser,deleteSession,signupWithInvite,completePasswordReset} from '../dist/selfhost/auth.mjs';
 import {handleAPI} from '../dist/selfhost/api.mjs';
 import {handleMCP} from '../dist/selfhost/mcp.mjs';
 
@@ -24,13 +24,22 @@ await ensureFounderAdmin(env,password);
 
 const equal=(a,b)=>{const x=Buffer.from(a||''),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const safeNext=v=>typeof v==='string'&&v.startsWith('/')&&!v.startsWith('//')?v:'/';
+const safeNext=v=>{
+ if(typeof v!=='string'||!v.startsWith('/')||v.startsWith('//')||v.includes('\\'))return '/';
+ try{const u=new URL(v,'http://127.0.0.1');return u.origin==='http://127.0.0.1'?u.pathname+u.search+u.hash:'/';}catch{return '/';}
+};
 const cookieValue=(header,name)=>{for(const part of (header||'').split(';')){const i=part.indexOf('=');if(i>0&&part.slice(0,i).trim()===name)return part.slice(i+1).trim();}return '';};
 const cookieFlags=reqOrigin=>`HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${reqOrigin.protocol==='https:'?'; Secure':''}`;
 const clearCookieFlags=reqOrigin=>`HttpOnly; SameSite=Lax; Path=/; Max-Age=0${reqOrigin.protocol==='https:'?'; Secure':''}`;
 
 const loginFailures=new Map();
-const clientIp=req=>String(req.headers['x-forwarded-for']||'').split(',')[0].trim()||req.socket.remoteAddress||'local';
+const isLoopback=addr=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(addr||'');
+const clientIp=req=>{
+ const remote=req.socket.remoteAddress||'local';
+ if(!isLoopback(remote))return remote;
+ const xff=String(req.headers['x-forwarded-for']||'').split(',').map(s=>s.trim()).filter(Boolean);
+ return xff.length?xff[xff.length-1]:remote;
+};
 function isRateLimited(ip){
  const rec=loginFailures.get(ip);if(!rec)return false;
  if(Date.now()-rec.start>900000){loginFailures.delete(ip);return false;}
@@ -50,7 +59,7 @@ const resetPage=(token='',error='')=>authShell('Reset password',`<h1>Reset passw
 
 const publicRoot=resolve(root,'public');
 const shareStaticPaths=new Set(['/styles.css','/studio.css','/reader.js','/preferences.js','/ui.js','/paper-layers.js','/offline.js','/stories/little-red/scene.js']);
-const publicPwaPaths=new Set(['/manifest.webmanifest','/sw.js']);
+const publicPwaPaths=new Set(['/manifest.webmanifest','/sw.js','/icons/icon-192.png','/icons/icon-512.png','/icons/apple-touch-icon.png']);
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json; charset=utf-8','.mp3':'audio/mpeg','.png':'image/png','.svg':'image/svg+xml'};
 
 const server=createServer(async(req,res)=>{
@@ -133,15 +142,16 @@ const server=createServer(async(req,res)=>{
 
   const worker=url.pathname.startsWith('/api/worker/');
   const auth=req.headers.authorization||'';
+  const bearer=auth.startsWith('Bearer ')?auth.slice(7):'';
   const publicShare=(['GET','HEAD'].includes(req.method))&&(url.pathname.startsWith('/api/shared/')||(url.pathname==='/reader.html'&&!!url.searchParams.get('share'))||shareStaticPaths.has(url.pathname));
-  const publicPwa=(['GET','HEAD'].includes(req.method))&&(publicPwaPaths.has(url.pathname)||url.pathname.startsWith('/icons/'));
+  const publicPwa=(['GET','HEAD'].includes(req.method))&&publicPwaPaths.has(url.pathname);
   let user=null;
   let allowed=false;
   if(worker){
    allowed=equal(auth,'Bearer '+workerKey);
-  }else if(equal(auth,'Bearer '+password)){
-   allowed=true;
-   user={id:'admin',username:'bamemeo',email:null,role:'admin'};
+  }else if(bearer){
+   user=await verifyAdminBearer(env,bearer);
+   allowed=!!user;
   }else if(session){
    user=await getSessionUser(env,session);
    allowed=!!user;

@@ -32,7 +32,9 @@ export const ui = {
     offlineFailed: 'Offline save paused. Try hearting again online.',
     offlineUnavailable: 'Connect to open',
     iosInstallTip: 'Install this bookshelf: tap Share then Add to Home Screen.',
-    dismiss: 'Dismiss'
+    dismiss: 'Dismiss',
+    logoutFailed: 'Could not sign out while offline. Connect to finish signing out.',
+    storyComplete: 'Story complete'
   },
   vi: {
     shelf:'Tủ sách của bé', library:'Tủ sách', parentWorkspace:'Góc phụ huynh', choose:'Chọn một câu chuyện',
@@ -67,6 +69,8 @@ export const ui = {
     offlineFailed: 'Lưu ngoại tuyến bị gián đoạn. Thử lại khi có mạng.',
     offlineUnavailable: 'Cần có mạng để mở',
     iosInstallTip: 'Cài vào màn hình chính: nhấn Chia sẻ rồi chọn Thêm vào MH chính.',
-    dismiss: 'Đóng'
+    dismiss: 'Đóng',
+    logoutFailed: 'Không thể đăng xuất khi ngoại tuyến. Hãy kết nối mạng rồi thử lại.',
+    storyComplete: 'Đã đọc xong'
   }
 };

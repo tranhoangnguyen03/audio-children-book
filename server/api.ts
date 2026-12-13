@@ -5,13 +5,15 @@ import initialCatalog from '../public/catalog.json';
 import {Problem,insist} from './story';
 import {studioAction} from './studio';
 import {adminOverview,createInvite,createPasswordReset,revokeInvite,toggleUserDisabled} from './auth';
-import {rows,one,currentUser,getDraft,getVersion,createDraft,saveBrief,addFeedback,approve,unpublish,enableShare,revokeShare,getSharedStory,sharedAudioAllowed,storyPackage,audioStatus,draftReadiness,narrate} from './store';
+import {rows,one,currentUser,userOwnsAudio,getDraft,getVersion,createDraft,saveBrief,addFeedback,approve,unpublish,enableShare,revokeShare,getSharedStory,sharedAudioAllowed,storyPackage,audioStatus,draftReadiness,narrate} from './store';
 export const json=(value:any,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
-async function serveAudio(env:any,request:Request,file:string){
+async function serveAudio(env:any,request:Request,file:string,shared=false){
  insist(/^[0-9a-f]{64}\.mp3$/.test(file),'Recording not found.',404);
- const object=await env.BUCKET.get('audio/'+file,{range:request.headers});
+ let object;
+ try{object=await env.BUCKET.get('audio/'+file,{range:request.headers});}
+ catch(e:any){if(e?.status===416)return new Response(null,{status:416,headers:{'Content-Range':'bytes */'+e.size}});throw e;}
  insist(object,'This recording is not ready yet.',404);
- const headers=new Headers({'Content-Type':'audio/mpeg','Cache-Control':'private, max-age=31536000, immutable','Accept-Ranges':'bytes','ETag':object.httpEtag});
+ const headers=new Headers({'Content-Type':'audio/mpeg','Cache-Control':shared?'no-store':'private, no-cache','Accept-Ranges':'bytes','ETag':object.httpEtag});
  const range=object.range;
  const partial=request.headers.has('Range')&&range;
  const length=partial?(range.length??range.suffix??object.size-(range.offset??0)):object.size;
@@ -36,9 +38,9 @@ export async function handleAPI(request:Request,env:any){
   if(path[0]==='runtime-config')return json({ready:modelReady(env),background:backgroundReady(env)});
   if(path[0]==='me'&&request.method==='GET')return json(currentUser(env));
   if(path[0]==='shared'&&path[1]){
-   if(path[2]==='audio'&&path[3]){
+   if(path[2]==='audio'&&path[3]&&['GET','HEAD'].includes(request.method)){
     insist(/^[0-9a-f]{64}\.mp3$/.test(path[3])&&await sharedAudioAllowed(env,path[1],path[3].slice(0,-4)),'Recording not found.',404);
-    return serveAudio(env,request,path[3]);
+    return await serveAudio(env,request,path[3],true);
    }
    if(!path[2]&&request.method==='GET')return json(await getSharedStory(env,path[1]));
   }
@@ -57,11 +59,16 @@ export async function handleAPI(request:Request,env:any){
   }
   if(path[0]==='stories'&&path[1]){const d=await one(env,'SELECT published_version FROM drafts WHERE id=? AND user_id=?',path[1],currentUser(env).id);insist(d?.published_version,'Approved story not found.',404);return json(await storyPackage(env,await getVersion(env,d.published_version)));}
   if(path[0]==='versions'&&path[1]){const v=await getVersion(env,path[1]);if(path[2]==='readiness'){const a=await audioStatus(env,v);return json({ready:a.ready,total:a.total,pageCount:v.story.pages.length});}return json(path[2]==='story'?await storyPackage(env,v):{...v,audio:await audioStatus(env,v)});}
-  if(path[0]==='audio'&&path[1])return serveAudio(env,request,path[1]);
+  if(path[0]==='audio'&&path[1]&&['GET','HEAD'].includes(request.method)){
+   insist(/^[0-9a-f]{64}\.mp3$/.test(path[1])&&await userOwnsAudio(env,currentUser(env).id,path[1].slice(0,-4)),'Recording not found.',404);
+   return await serveAudio(env,request,path[1],false);
+  }
   if(path[0]==='drafts'){
-   if(!path[1]){if(request.method==='POST'){const input:any=await request.json();insist(input.kind!=='original','Custom stories are coming later. Choose an established story.');return json(await createDraft(env,input),201);}return json(await rows(env,'SELECT id,title,brief_revision,latest_version,published_version,visibility,share_token,created_at,updated_at FROM drafts WHERE user_id=? ORDER BY updated_at DESC',currentUser(env).id));}
+   if(!path[1]){if(request.method==='POST'){const input:any=await request.json();insist(input.kind!=='original','Custom stories are coming later. Choose an established story.');return json(await createDraft(env,input),201);}insist(request.method==='GET','Method not allowed.',405);return json(await rows(env,'SELECT id,title,brief_revision,latest_version,published_version,visibility,share_token,created_at,updated_at FROM drafts WHERE user_id=? ORDER BY updated_at DESC',currentUser(env).id));}
    if(request.method==='GET')return json(path[2]==='jobs'?await latestJob(env,path[1]):path[2]==='readiness'?await draftReadiness(env,path[1]):await getDraft(env,path[1]));
    if(request.method==='DELETE'&&path[2]==='share')return json(await revokeShare(env,path[1]));
+   if(path[2]==='brief'){insist(request.method==='PUT','Method not allowed.',405);const input:any=await request.json().catch(()=>({}));input.draftId=path[1];return json(await saveBrief(env,input));}
+   insist(request.method==='POST','Method not allowed.',405);
    const input:any=await request.json().catch(()=>({}));input.draftId=path[1];
    if(path[2]==='share')return json(await enableShare(env,path[1]));
    if(path[2]==='unshare')return json(await revokeShare(env,path[1]));
@@ -72,7 +79,6 @@ export async function handleAPI(request:Request,env:any){
    if(path[2]==='inspect')return json(await inspectFrames({...env,usageDraftId:input.draftId},input));
    if(path[2]==='narrate'){const v=await getVersion(env,input.versionId);insist(v.draft_id===input.draftId,'Version belongs to another story.');return json(await narrate({...env,usageDraftId:input.draftId},{versionId:v.id,count:2}));}
    if(path[2]==='workshop')return json(await studioAction(env,input));
-   if(path[2]==='brief')return json(await saveBrief(env,input));
    if(path[2]==='feedback')return json(await addFeedback(env,input));
    if(path[2]==='review'){
     insist(request.method==='POST'&&request.headers.get('X-Parent-Review')==='complete-review','Complete the review in the parent workspace.',403);
