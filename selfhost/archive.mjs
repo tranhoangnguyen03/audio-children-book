@@ -34,7 +34,7 @@ export function importArchive(source,target){
  try{
   store=openStore(out.temp);store.sqlite.exec('BEGIN; PRAGMA defer_foreign_keys=ON;');
   for(const table of importTables){const info=store.sqlite.prepare('PRAGMA table_info('+table+')').all(),columns=info.map(c=>c.name);for(const row of bundle.tables[table]){
-   if(Object.keys(row).some(k=>!columns.includes(k))||info.some(c=>!(c.name in row)&&c.notnull&&c.dflt_value===null))throw Error('Invalid columns in '+table);
+   if(Object.keys(row).some(k=>!columns.includes(k))||info.some(c=>!(c.name in row)&&(bundle.version===2||(c.notnull&&c.dflt_value===null))))throw Error('Invalid columns in '+table);
    const present=columns.filter(k=>k in row);
    store.sqlite.prepare('INSERT INTO '+table+' ('+present.join(',')+') VALUES ('+present.map(()=>'?').join(',')+')').run(...present.map(k=>row[k]));
   }}

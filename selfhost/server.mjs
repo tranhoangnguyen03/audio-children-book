@@ -23,16 +23,23 @@ const env={...process.env,...store,STUDIO_BACKGROUND_JOBS:'true'};
 await ensureFounderAdmin(env,password);
 
 const equal=(a,b)=>{const x=Buffer.from(a||''),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);};
-async function readForm(req,limit=16384){
+function readForm(req,limit=16384){
  const cl=Number(req.headers['content-length']);
- if(Number.isFinite(cl)&&cl>limit)return null;
- const chunks=[];let total=0;
- for await(const chunk of req){
-  total+=chunk.length;
-  if(total>limit)return null;
-  chunks.push(chunk);
- }
- return new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+ if(Number.isFinite(cl)&&cl>limit){req.pause();return Promise.resolve(null);}
+ return new Promise((resolve,reject)=>{
+  const chunks=[];let total=0,done=false;
+  const cleanup=()=>{req.off('data',onData);req.off('end',onEnd);req.off('error',onError);req.off('close',onClose);};
+  const onData=chunk=>{
+   if(done)return;
+   total+=chunk.length;
+   if(total>limit){done=true;cleanup();req.pause();resolve(null);return;}
+   chunks.push(chunk);
+  };
+  const onEnd=()=>{if(done)return;done=true;cleanup();resolve(new URLSearchParams(Buffer.concat(chunks).toString('utf8')));};
+  const onError=err=>{if(done)return;done=true;cleanup();reject(err);};
+  const onClose=()=>{if(done)return;done=true;cleanup();reject(new Error('Request aborted'));};
+  req.on('data',onData);req.on('end',onEnd);req.on('error',onError);req.on('close',onClose);
+ });
 }
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const safeNext=v=>{
