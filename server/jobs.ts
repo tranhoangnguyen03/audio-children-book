@@ -73,9 +73,10 @@ export async function workerAction(env:any,action:string,input:any){
     let referenceFrames:any[]|undefined;
     if(request.stage==='batches'&&!state.frames){
      const isRebuild=d.brief.studio?.decisions?.batches?.status==='outdated';
-     const protoPages=d.brief.studio?.visual?.prototypeStory?.pages||[];
+     const protoVisual=d.brief.studio?.visual?.prototypeStory;
+     const protoPages=protoVisual?.renderer==='paper-layers'?(protoVisual.pages||[]):[];
      const prevVersion=!isRebuild&&request.page>0&&d.latest_version?await getVersion(wEnv,d.latest_version):null;
-     const prevPage=prevVersion?.story?.pages?.[request.page-1]?prevVersion.story.pages[request.page-1]:null;
+     const prevPage=prevVersion?.story?.renderer==='paper-layers'&&prevVersion.story.pages?.[request.page-1]?prevVersion.story.pages[request.page-1]:null;
      const refPages=[...protoPages,...(prevPage?[prevPage]:[])];
      if(refPages.length){
       const refStory=validateStory({title:{en:d.title,vi:d.title},description:{en:'Visual continuity references',vi:'Visual continuity references'},renderer:'paper-layers',pages:refPages});
@@ -102,6 +103,7 @@ export async function workerAction(env:any,action:string,input:any){
    const visual=d.brief.studio?.visual;
    if(visual?.qa?.jobId!==runId&&!(request.reuse&&state.round===0&&visual?.qa?.status==='passed')){
     const proto=validateStory(visual?.prototypeStory);
+    insist(proto.renderer==='paper-layers','Style inspection requires paper-layers prototypes.',400);
     if(!input.frames)return {needsFrames:true,story:proto};
     d=await inspectFrames(wEnv,{draftId:d.id,briefRevision:d.brief_revision,stage:'style',frames:input.frames,backgroundJobId:runId});
    }

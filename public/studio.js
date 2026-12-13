@@ -13,9 +13,10 @@ let viewedPage=0,editJob=null;
 let runView=null,runClock=null,disposePlayer=null,durableEnabled=false,me=null,signedOut=false,sessionLoggedOutAt=readPreference('loggedOutAt',0);
 let wizardStep=0,wizard={kind:'traditional',title:'',idea:'',source:'',audience:'A young child, reading with a parent',tone:'Warm and lively',length:'Let the story decide',direction:''};
 function forceSignOut(target='/login'){signedOut=true;dirty=false;generating=false;disposePlayer?.();disposePlayer=null;clearInterval(runClock);runView=null;$('workspace').replaceChildren();location.href=target;}
+async function handleUnauthorized(){if(signedOut)return;if(isExplicitSignOut(sessionLoggedOutAt)){forceSignOut('/login');return;}signedOut=true;dirty=false;generating=false;disposePlayer?.();disposePlayer=null;clearInterval(runClock);runView=null;$('workspace').replaceChildren();await clearOfflineData(true).catch(()=>{});location.href='/login?next='+encodeURIComponent(location.pathname+location.search);}
 async function api(path,options={}){
  const r=await fetch('/api/'+path,{...options,headers:{'Content-Type':'application/json',...options.headers}});
- if(r.status===401){if(isExplicitSignOut(sessionLoggedOutAt)){forceSignOut('/login');throw Error('Authentication required.');}signedOut=true;dirty=false;generating=false;disposePlayer?.();disposePlayer=null;clearInterval(runClock);runView=null;$('workspace').replaceChildren();await clearOfflineData(true).catch(()=>{});location.href='/login?next='+encodeURIComponent(location.pathname+location.search);throw Error('Authentication required.');}
+ if(r.status===401){await handleUnauthorized();throw Error('Authentication required.');}
  const d=await r.json();if(!r.ok)throw Error(d.error||'Could not save.');return d;
 }
 function notice(s){$('notice').textContent=s;}
@@ -76,7 +77,7 @@ function render(){if(signedOut)return;disposePlayer?.();disposePlayer=null;if(ru
  const scene=$('scene-form');if(scene)scene.onsubmit=e=>{e.preventDefault();act(e.submitter,()=>workshop('scene',{content:Object.fromEntries(['start','action','target','trigger','result'].map(k=>[k,$('scene-'+k).value]))}));};
  const style=$('style-form');if(style)style.onsubmit=e=>{e.preventDefault();act(e.submitter,()=>workshop('style',{content:{material:$('material').value,characters:$('characters').value,palette:[...style.querySelectorAll('[data-colour]')].map(x=>x.value),prototypes:[...style.querySelectorAll('[data-ref-label]')].map((el,i)=>({label:el.value,url:style.querySelectorAll('[data-ref-url]')[i].value})).filter(p=>p.label||p.url)}}));};
  document.querySelectorAll('[data-palette]').forEach(el=>el.onclick=()=>{const colours=el.dataset.palette.split(',');document.querySelectorAll('[data-colour]').forEach((x,i)=>x.value=colours[i%colours.length]);dirty=true;editDirty=true;});
- if($('story-player'))disposePlayer=mountStudioPlayer($('story-player'),{versionId:version.id,version,startPage:page,count:batchSize(),audioReady:version.audio?.ready>0,onPageChange:p=>{viewedPage=p;}});
+ if($('story-player'))disposePlayer=mountStudioPlayer($('story-player'),{versionId:version.id,version,startPage:page,count:batchSize(),audioReady:version.audio?.ready>0,onPageChange:p=>{viewedPage=p;},onUnauthorized:()=>{void handleUnauthorized();}});
  if(draft.brief.runtime?.status==='running'&&!staleRun()&&!generating)document.querySelectorAll('#workspace button:not(#refresh),#workspace input,#workspace textarea,#workspace select').forEach(el=>el.disabled=true);
  bind('edit-before',()=>showEditComparison(true));bind('edit-after',()=>showEditComparison(false));bind('retry-edit',()=>resumePlannedEdit());
  document.querySelectorAll('[data-edited-page]').forEach(el=>el.onclick=()=>{page=batchStart(Number(el.dataset.editedPage));render();});
@@ -251,7 +252,7 @@ function editResultView(){
 }
 function showEditComparison(before){
  const result=draft.brief.editResult;if(!result||!$('story-player'))return;disposePlayer?.();
- disposePlayer=mountStudioPlayer($('story-player'),{versionId:before?result.baseVersionId:result.versionId,startPage:page,count:batchSize(),onPageChange:p=>{viewedPage=p;}});
+ disposePlayer=mountStudioPlayer($('story-player'),{versionId:before?result.baseVersionId:result.versionId,startPage:page,count:batchSize(),onPageChange:p=>{viewedPage=p;},onUnauthorized:()=>{void handleUnauthorized();}});
  $('comparison-note').textContent=before?'Showing the earlier version. Approval applies to the revised version.':'Showing the revised version.';
  $('edit-before').setAttribute('aria-pressed',String(before));$('edit-after').setAttribute('aria-pressed',String(!before));
 }

@@ -102,7 +102,7 @@ function collectAudioPaths(story, packagePathname) {
   return paths;
 }
 
-async function warmShellAndCatalog(signal) {
+async function warmShellAndCatalog(signal, ownerId) {
   const shell = await caches.open(SHELL_CACHE);
   for (const path of ['/index.html', '/reader.html']) {
     if (signal.aborted) return;
@@ -113,19 +113,23 @@ async function warmShellAndCatalog(signal) {
       await shell.put(path, res);
     }
   }
-  try {
-    const data = await caches.open(DATA_CACHE);
-    for (const apiPath of ['/api/catalog', '/api/me']) {
-      if (signal.aborted) return;
+  const data = await caches.open(DATA_CACHE);
+  for (const apiPath of ['/api/catalog', '/api/me']) {
+    if (signal.aborted) return;
+    const key = '/_sw/u/' + encodeURIComponent(ownerId) + apiPath;
+    try {
       const res = await fetch(apiPath, { credentials: 'same-origin', signal });
       if (res.status === 401) await handleUnauthorized();
       const resOwner = res.headers.get('X-Papercraft-User');
-      if (res.ok && !res.redirected && resOwner && resOwner === activeOwner) {
-        await data.put('/_sw/u/' + encodeURIComponent(resOwner) + apiPath, res);
+      if (res.ok && !res.redirected && resOwner && resOwner === ownerId) {
+        await data.put(key, res);
       }
+    } catch (err) {
+      if (err?.message === 'Authentication required.') throw err;
     }
-  } catch (err) {
-    if (err?.message === 'Authentication required.') throw err;
+    if (apiPath === '/api/catalog' && !(await data.match(key))) {
+      throw new Error('Could not save offline bookshelf.');
+    }
   }
 }
 
@@ -163,7 +167,7 @@ export async function cacheFavoriteStory(entry, onProgress = () => {}) {
       persistRequested = true;
       navigator.storage.persist().catch(() => {});
     }
-    await warmShellAndCatalog(controller.signal);
+    await warmShellAndCatalog(controller.signal, ownerId);
     if (isStale()) return null;
 
     const packagePath = new URL(entry.package, location.origin).pathname;

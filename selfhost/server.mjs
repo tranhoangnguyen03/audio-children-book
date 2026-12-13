@@ -104,7 +104,7 @@ const server=createServer(async(req,res)=>{
     if(await getSessionUser(env,session)){res.writeHead(303,{Location:'/','Cache-Control':'no-store'}).end();return;}
     const headers={'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'};
     if(session)headers['Set-Cookie']=`papercraft_session=; ${clearCookieFlags(reqOrigin)}`;
-    res.writeHead(200,headers).end(signupPage({invite:url.searchParams.get('invite')||'',wipe:true,staleSession:Boolean(session)}));return;
+    res.writeHead(200,headers).end(signupPage({invite:url.searchParams.get('invite')||'',wipe:true,staleSession:true}));return;
    }
    if(req.method==='POST'){
     if(req.headers.origin&&req.headers.origin!==reqOrigin.origin){res.writeHead(403).end();return;}
