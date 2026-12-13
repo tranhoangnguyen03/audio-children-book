@@ -23,6 +23,17 @@ const env={...process.env,...store,STUDIO_BACKGROUND_JOBS:'true'};
 await ensureFounderAdmin(env,password);
 
 const equal=(a,b)=>{const x=Buffer.from(a||''),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);};
+async function readForm(req,limit=16384){
+ const cl=Number(req.headers['content-length']);
+ if(Number.isFinite(cl)&&cl>limit)return null;
+ const chunks=[];let total=0;
+ for await(const chunk of req){
+  total+=chunk.length;
+  if(total>limit)return null;
+  chunks.push(chunk);
+ }
+ return new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const safeNext=v=>{
  if(typeof v!=='string'||!v.startsWith('/')||v.startsWith('//')||v.includes('\\'))return '/';
@@ -88,7 +99,8 @@ const server=createServer(async(req,res)=>{
    if(req.method==='POST'){
     if(req.headers.origin&&req.headers.origin!==reqOrigin.origin){res.writeHead(403).end();return;}
     const ip=clientIp(req);
-    const form=new URLSearchParams(await new Response(Readable.toWeb(req)).text());
+    const form=await readForm(req);
+    if(!form){res.writeHead(413,{'Cache-Control':'no-store',Connection:'close'}).end('Request body too large.');res.once('finish',()=>req.destroy());return;}
     const target=safeNext(form.get('next')),identifier=form.get('identifier')||'';
     if(isRateLimited(ip)){res.writeHead(429,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}).end(loginPage(target,'Too many sign-in attempts. Wait a few minutes and try again.',identifier));return;}
     const user=await authenticateUser(env,identifier,form.get('password')||'');
@@ -108,7 +120,8 @@ const server=createServer(async(req,res)=>{
    }
    if(req.method==='POST'){
     if(req.headers.origin&&req.headers.origin!==reqOrigin.origin){res.writeHead(403).end();return;}
-    const form=new URLSearchParams(await new Response(Readable.toWeb(req)).text());
+    const form=await readForm(req);
+    if(!form){res.writeHead(413,{'Cache-Control':'no-store',Connection:'close'}).end('Request body too large.');res.once('finish',()=>req.destroy());return;}
     const invite=form.get('invite')||'',username=form.get('username')||'',email=form.get('email')||'',pw=form.get('password')||'';
     try{
      const user=await signupWithInvite(env,{invite,username,email,password:pw});
@@ -130,7 +143,8 @@ const server=createServer(async(req,res)=>{
    }
    if(req.method==='POST'){
     if(req.headers.origin&&req.headers.origin!==reqOrigin.origin){res.writeHead(403).end();return;}
-    const form=new URLSearchParams(await new Response(Readable.toWeb(req)).text());
+    const form=await readForm(req);
+    if(!form){res.writeHead(413,{'Cache-Control':'no-store',Connection:'close'}).end('Request body too large.');res.once('finish',()=>req.destroy());return;}
     const token=form.get('token')||'',pw=form.get('password')||'';
     try{
      const user=await completePasswordReset(env,token,pw);

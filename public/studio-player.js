@@ -25,7 +25,7 @@ export function mountStudioPlayer(root,{versionId,version,startPage,count=2,audi
  $('en').onclick=()=>{language='en';if(story)show();};$('vi').onclick=()=>{language='vi';if(story)show();};
  $('replay').onclick=()=>go(page);
  $('next').onclick=()=>{if(beat<story.pages[page].passages[language].length-1)go(page,beat+1);else if(page<Math.min(startPage+count,story.pages.length)-1)go(page+1);};
- $('audio').onerror=()=>{$('audio-note').textContent='This recording is not ready. Finish narration to listen.';};
+ $('audio').onerror=()=>{$('audio-note').textContent='This recording is not ready. Finish narration to listen.';fetch('/api/me').then(r=>{if(r.status===401&&!disposed)onUnauthorized();}).catch(()=>{});};
  const load=version?.story&&version?.audio?.parts?(()=>{
   const audioFiles={};
   for(const p of version.audio.parts)audioFiles[p.language+'-'+p.page+'-'+p.beat]='/api/audio/'+p.hash+'.mp3';
