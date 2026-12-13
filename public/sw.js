@@ -53,6 +53,7 @@ async function matchOwnerAsset(pathname) {
   const names = (await caches.keys()).filter(key => key.startsWith(prefix));
   for (const name of names) {
     const cache = await caches.open(name);
+    if (!(await cache.match('/_ready'))) continue;
     const hit = await cache.match(pathname);
     if (hit) return hit;
   }

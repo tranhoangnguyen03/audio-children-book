@@ -119,7 +119,7 @@ export async function cacheFavoriteStory(entry, onProgress = () => {}) {
   const token = ++opCounter;
   activeDownloads.set(entry.id, { controller, token });
   const isStale = () => controller.signal.aborted || activeDownloads.get(entry.id)?.token !== token || !readPreference('favorite:' + entry.id, false);
-  let tmpBucket = null;
+  let tmpBucket = null, targetBucket = null, committed = false;
 
   try {
     if (!persistRequested && navigator.storage?.persist) {
@@ -182,8 +182,8 @@ export async function cacheFavoriteStory(entry, onProgress = () => {}) {
 
     if (isStale()) return null;
 
-    // Publish into the searchable bucket ONLY once package + all MP3 clips are complete.
-    const targetBucket = storyBucketName(ownerId, entry.id, actualVersion);
+    // Publish into the searchable bucket ONLY once package + all MP3 clips + /_ready sentinel are complete.
+    targetBucket = storyBucketName(ownerId, entry.id, actualVersion);
     const finalCache = await caches.open(targetBucket);
     const stagedReqs = await tmpCache.keys();
     for (const req of stagedReqs) {
@@ -191,8 +191,11 @@ export async function cacheFavoriteStory(entry, onProgress = () => {}) {
       const match = await tmpCache.match(req);
       if (match) await finalCache.put(req, match);
     }
+    if (isStale()) return null;
+    await finalCache.put('/_ready', new Response('1'));
 
     if (isStale()) return null;
+    committed = true;
     const meta = { ownerId, version: actualVersion, audioCount: total, cachedAt: Date.now() };
     writePreference('offline:' + entry.id, meta);
 
@@ -208,6 +211,7 @@ export async function cacheFavoriteStory(entry, onProgress = () => {}) {
     throw err;
   } finally {
     if (tmpBucket) await caches.delete(tmpBucket).catch(() => {});
+    if (!committed && targetBucket) await caches.delete(targetBucket).catch(() => {});
     if (activeDownloads.get(entry.id)?.token === token) {
       activeDownloads.delete(entry.id);
     }
@@ -272,12 +276,6 @@ export async function clearOfflineData(clearUserPrefs = false) {
         .filter(k => k === DATA_CACHE || k.startsWith(STORY_PREFIX) || k.startsWith(TMP_PREFIX))
         .map(k => caches.delete(k))
     );
-  }
-  if ('serviceWorker' in navigator) {
-    try {
-      const reg = await navigator.serviceWorker.getRegistration();
-      (navigator.serviceWorker.controller || reg?.active)?.postMessage({ type: 'CLEAR_ALL_OFFLINE' });
-    } catch {}
   }
 }
 

@@ -1,6 +1,6 @@
 import {loadCatalog, loadStory, loadPreview, preferredLanguage, readPreference, writePreference, canSaveOnDevice} from './preferences.js';
 import {ui} from './ui.js';
-import {registerPWA} from './offline.js';
+import {registerPWA, ensureAccountScope, clearOfflineData} from './offline.js';
 
 const $ = id => document.getElementById(id);
 const audio = $('narration');
@@ -262,6 +262,14 @@ try {
   } else {
     const requested = params.get('story');
     if (!requested) throw new Error('Story not specified');
+    const meState = await fetch('/api/me')
+      .then(async r => r.status === 401 ? { expired: true, user: null } : { expired: false, user: r.ok ? await r.json().catch(() => null) : null })
+      .catch(() => ({ expired: false, user: null }));
+    if (meState.expired) {
+      await clearOfflineData(true);
+      location.href = '/login';
+    }
+    if (meState.user?.id) await ensureAccountScope(meState.user.id);
     try {
       loaded = await loadStory({package: '/api/stories/' + encodeURIComponent(requested)});
     } catch {

@@ -19,8 +19,8 @@ export async function modelJSON(env:any,messages:any[],onProgress:(n:number)=>vo
  };
  try{
   const response=await fetch(base.href.replace(/\/$/,'')+'/chat/completions',{method:'POST',headers:{'Authorization':'Bearer '+env.STUDIO_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({model:env.STUDIO_MODEL,messages,stream:true}),signal:AbortSignal.timeout(300000)});
-  if(!response.ok)throw new ModelError('provider_http',`The story service returned HTTP ${response.status}. Saved work is kept. Retry when the service is available.`,0,Date.now()-started,response.status);
   responded=true;
+  if(!response.ok)throw new ModelError('provider_http',`The story service returned HTTP ${response.status}. Saved work is kept. Retry when the service is available.`,0,Date.now()-started,response.status);
   if(response.headers.get('Content-Type')?.includes('text/event-stream')){
    const reader=response.body!.getReader(),decoder=new TextDecoder();let buffer='';
    const consume=(line:string)=>{if(!line.startsWith('data:'))return;const raw=line.slice(5).trim();if(!raw||raw==='[DONE]')return;let part;try{part=JSON.parse(raw);}catch{return;}if(part.error)throw new ModelError('provider_stream','The story service stopped its response before finishing. Saved work is kept.');const choice=part.choices?.[0];output+=choice?.delta?.content||'';finish=choice?.finish_reason||finish;insist(output.length<700000,'The model response is too large.',502);onProgress(output.length);};

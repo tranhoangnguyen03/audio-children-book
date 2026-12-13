@@ -100,7 +100,8 @@ export async function workerAction(env:any,action:string,input:any){
   if(state.phase==='inspect'){
    const visual=d.brief.studio?.visual;
    if(visual?.qa?.jobId!==runId&&!(request.reuse&&state.round===0&&visual?.qa?.status==='passed')){
-    if(!input.frames)return {needsFrames:true,story:visual.prototypeStory};
+    const proto=validateStory(visual?.prototypeStory);
+    if(!input.frames)return {needsFrames:true,story:proto};
     d=await inspectFrames(wEnv,{draftId:d.id,briefRevision:d.brief_revision,stage:'style',frames:input.frames,backgroundJobId:runId});
    }
    const qa=d.brief.studio.visual.qa;

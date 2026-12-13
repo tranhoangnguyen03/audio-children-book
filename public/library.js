@@ -236,8 +236,37 @@ $('logout-btn').onclick = async () => {
 };
 window.addEventListener('online', render);
 window.addEventListener('offline', render);
-window.addEventListener('pageshow', render);
-window.addEventListener('storage', render);
+async function refreshIdentityOnReturn() {
+  if (meState.expired) return;
+  const check = await fetch('/api/me')
+    .then(async r => r.status === 401 ? { expired: true, user: null } : { expired: false, user: r.ok ? await r.json().catch(() => null) : null })
+    .catch(() => null);
+  if (check?.expired) {
+    $('books').replaceChildren();
+    await clearOfflineData(true);
+    location.href = '/login';
+    return;
+  }
+  if (check?.user?.id && me?.id && check.user.id !== me.id) {
+    $('books').replaceChildren();
+    await ensureAccountScope(check.user.id);
+    location.reload();
+    return;
+  }
+  render();
+}
+window.addEventListener('pageshow', () => { void refreshIdentityOnReturn(); });
+window.addEventListener('storage', event => {
+  if (event.key === 'paperbooks:owner') {
+    const nextOwner = readPreference('owner', null);
+    if (me?.id && nextOwner !== me.id) {
+      $('books').replaceChildren();
+      location.reload();
+      return;
+    }
+  }
+  render();
+});
 render();
 void syncFavoriteCaches(catalog, (id, state) => {
   if (state.status === 'ready' || state.status === 'cancelled') downloadState.delete(id);

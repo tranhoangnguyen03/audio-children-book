@@ -3,7 +3,7 @@ import {mountStudioPlayer} from './studio-player.js';
 import {captureFrames} from './inspection.js';
 import {establishedDefaults} from './established.js';
 import {createScene} from './paper-layers.js';
-import {clearOfflineData} from './offline.js';
+import {ensureAccountScope, clearOfflineData} from './offline.js';
 const $=id=>document.getElementById(id);
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const steps=[['story','Story & script','What your child hears'],['scenes','Scene direction','Who acts, what changes'],['style','Visual world','Cast, colour & paper'],['batches','Playable batches','Up to five synthesis rounds'],['publish','Review & publish','Choose the shelf version']];
@@ -201,6 +201,7 @@ async function init(){
   id?api('drafts/'+id+'/jobs').catch(()=>null):Promise.resolve(undefined)
  ]);
  drafts=list;durableEnabled=!!config.background;me=who;
+ if(me?.id)await ensureAccountScope(me.id);
  if($('logout-btn'))$('logout-btn').hidden=!me;
  if($('admin-btn'))$('admin-btn').hidden=me?.role!=='admin';
  if(adminMode&&me?.role==='admin')await renderAdmin();

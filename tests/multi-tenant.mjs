@@ -131,6 +131,7 @@ try {
   assert.equal(dotLoginRes.status, 303);
   assert.equal(dotLoginRes.headers.get('location'), '/');
   const adminCookie = adminLoginRes.headers.get('set-cookie').split(';')[0];
+  assert.equal((await req('/api/me', { cookie: adminCookie, headers: { Authorization: 'Bearer ' } })).status, 401);
 
   // 3. Invite creation & signup (reject invalid code, reserved alias, duplicate email/user, and exhausted invite)
   const badSignup = await fetch(origin + '/signup', {

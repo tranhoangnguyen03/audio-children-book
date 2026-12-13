@@ -146,7 +146,6 @@ const server=createServer(async(req,res)=>{
 
   const worker=url.pathname.startsWith('/api/worker/');
   const auth=req.headers.authorization||'';
-  const bearer=auth.startsWith('Bearer ')?auth.slice(7):'';
   const publicShare=(['GET','HEAD'].includes(req.method))&&(url.pathname.startsWith('/api/shared/')||(url.pathname==='/reader.html'&&!!url.searchParams.get('share'))||shareStaticPaths.has(url.pathname));
   const publicPwa=(['GET','HEAD'].includes(req.method))&&publicPwaPaths.has(url.pathname);
   const ip=clientIp(req);
@@ -154,9 +153,10 @@ const server=createServer(async(req,res)=>{
   let allowed=false;
   if(worker){
    allowed=equal(auth,'Bearer '+workerKey);
-  }else if(bearer){
+  }else if(auth){
+   const match=/^Bearer\s+(.+)$/i.exec(auth);
    if(isRateLimited(ip)){res.writeHead(429,{'Cache-Control':'no-store'}).end('Too many authentication attempts.');return;}
-   user=await verifyAdminBearer(env,bearer);
+   user=match?await verifyAdminBearer(env,match[1].trim()):null;
    if(user){loginFailures.delete(ip);allowed=true;}
    else recordLoginFailure(ip);
   }else if(session){
