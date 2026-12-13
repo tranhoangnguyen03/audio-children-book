@@ -6,7 +6,7 @@ import {Problem,insist} from './story';
 import {studioAction} from './studio';
 import {adminOverview,createInvite,createPasswordReset,revokeInvite,toggleUserDisabled} from './auth';
 import {rows,one,currentUser,userOwnsAudio,getDraft,getVersion,createDraft,saveBrief,addFeedback,approve,unpublish,enableShare,revokeShare,getSharedStory,sharedAudioAllowed,storyPackage,audioStatus,draftReadiness,narrate} from './store';
-export const json=(value:any,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
+export const json=(value:any,status=200,extra:Record<string,string>={})=>Response.json(value,{status,headers:{'Cache-Control':'no-store',...extra}});
 async function serveAudio(env:any,request:Request,file:string,shared=false){
  insist(/^[0-9a-f]{64}\.mp3$/.test(file),'Recording not found.',404);
  let object;
@@ -36,7 +36,7 @@ export async function handleAPI(request:Request,env:any){
   }
   if(path[0]==='client-error'&&request.method==='POST'){const body:any=await request.json();console.error('studio.client.error',JSON.stringify({requestId:String(body.requestId||'').slice(0,80),phase:String(body.phase||'').slice(0,80),message:String(body.message||'').slice(0,500)}));return json({saved:true});}
   if(path[0]==='runtime-config')return json({ready:modelReady(env),background:backgroundReady(env)});
-  if(path[0]==='me'&&request.method==='GET')return json(currentUser(env));
+  if(path[0]==='me'&&request.method==='GET'){const u=currentUser(env);return json(u,200,{'X-Papercraft-User':u.id});}
   if(path[0]==='shared'&&path[1]){
    if(path[2]==='audio'&&path[3]&&['GET','HEAD'].includes(request.method)){
     insist(/^[0-9a-f]{64}\.mp3$/.test(path[3])&&await sharedAudioAllowed(env,path[1],path[3].slice(0,-4)),'Recording not found.',404);
@@ -54,8 +54,9 @@ export async function handleAPI(request:Request,env:any){
   }
   if(path[0]==='jobs'&&path[1]&&request.method==='GET')return json(await jobStatus(env,path[1]));
   if(path[0]==='catalog'){
-   const published=await rows(env,'SELECT d.id,d.title,v.id AS version_id,v.story FROM drafts d JOIN versions v ON v.id=d.published_version WHERE d.user_id=? ORDER BY d.updated_at DESC',currentUser(env).id);
-   return json({...initialCatalog,stories:[...initialCatalog.stories,...published.map((d:any)=>{const s=JSON.parse(d.story);return {id:d.id,status:'published',version:d.version_id,title:s.title,description:s.description,pageCount:s.pages.length,languages:['en','vi'],package:`/api/stories/${d.id}`,cover:{renderer:s.renderer,scene:s.renderer==='little-red'?'/stories/little-red/scene.js':'/paper-layers.js',page:s.pages[0]?{art:s.pages[0].art}:null}};})]});
+   const userId=currentUser(env).id;
+   const published=await rows(env,'SELECT d.id,d.title,v.id AS version_id,v.story FROM drafts d JOIN versions v ON v.id=d.published_version WHERE d.user_id=? ORDER BY d.updated_at DESC',userId);
+   return json({...initialCatalog,stories:[...initialCatalog.stories,...published.map((d:any)=>{const s=JSON.parse(d.story);return {id:d.id,status:'published',version:d.version_id,title:s.title,description:s.description,pageCount:s.pages.length,languages:['en','vi'],package:`/api/stories/${d.id}`,cover:{renderer:s.renderer,scene:s.renderer==='little-red'?'/stories/little-red/scene.js':'/paper-layers.js',page:s.pages[0]?{art:s.pages[0].art}:null}};})]},200,{'X-Papercraft-User':userId});
   }
   if(path[0]==='stories'&&path[1]){const d=await one(env,'SELECT published_version FROM drafts WHERE id=? AND user_id=?',path[1],currentUser(env).id);insist(d?.published_version,'Approved story not found.',404);return json(await storyPackage(env,await getVersion(env,d.published_version)));}
   if(path[0]==='versions'&&path[1]){const v=await getVersion(env,path[1]);if(path[2]==='readiness'){const a=await audioStatus(env,v);return json({ready:a.ready,total:a.total,pageCount:v.story.pages.length});}return json(path[2]==='story'?await storyPackage(env,v):{...v,audio:await audioStatus(env,v)});}

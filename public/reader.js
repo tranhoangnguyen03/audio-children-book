@@ -367,7 +367,8 @@ try {
     if (!requested) throw new Error('Story not specified');
     try {
       loaded = await loadStory({package: '/api/stories/' + encodeURIComponent(requested)});
-    } catch {
+    } catch (err) {
+      if (err?.status === 401) throw err;
       const catalog = await loadCatalog();
       entry = catalog.stories.find(item => item.id === requested);
       if (!entry) throw new Error('Story not in the published catalog');
@@ -479,8 +480,17 @@ try {
     saveProgress();
     frame = requestAnimationFrame(draw);
   }
-} catch {
-  if (signedOut) {
+} catch (err) {
+  if (!isShare && !signedOut && err?.status === 401) {
+    signedOut = true;
+    skipProgressSave = true;
+    stopReading();
+    cancelAnimationFrame(frame);
+    $('leaf').hidden = true;
+    $('words').textContent = '';
+    if (!isExplicitSignOut(sessionLoggedOutAt)) await clearOfflineData(true);
+    location.href = '/login';
+  } else if (signedOut) {
     $('leaf').hidden = true;
   } else {
     $('voice-status').textContent = ui[language].loadError;

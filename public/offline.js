@@ -8,6 +8,7 @@ const TMP_PREFIX = 'papercraft-tmp-';
 let swRegistered = false;
 let persistRequested = false;
 let activeOwner = readPreference('owner', null);
+let scopeLoggedOutAt = Number(readPreference('loggedOutAt', 0)) || 0;
 let opCounter = 0;
 const activeDownloads = new Map();
 
@@ -54,7 +55,7 @@ export function markLoggingOut(active) {
   else removePreference('loggingOut');
 }
 
-export function isExplicitSignOut(sessionLoggedOutAt = 0) {
+export function isExplicitSignOut(sessionLoggedOutAt = scopeLoggedOutAt) {
   const at = Number(readPreference('loggedOutAt', 0)) || 0;
   const inflight = Number(readPreference('loggingOut', 0)) || 0;
   return readPreference('signedOutClean', false) === true || at > sessionLoggedOutAt || (inflight > 0 && Date.now() - inflight < 15000);
@@ -72,6 +73,7 @@ export async function ensureAccountScope(userId) {
   writePreference('owner', userId);
   removePreference('signedOutClean');
   removePreference('loggingOut');
+  scopeLoggedOutAt = Number(readPreference('loggedOutAt', 0)) || 0;
   await syncSwOwner(userId);
   return changed;
 }
@@ -111,7 +113,11 @@ async function warmShellAndCatalog(signal) {
     for (const apiPath of ['/api/catalog', '/api/me']) {
       if (signal.aborted) return;
       const res = await fetch(apiPath, { credentials: 'same-origin', signal });
-      if (res.ok && !res.redirected) await data.put(apiPath, res);
+      if (res.status === 401) await handleUnauthorized();
+      const resOwner = res.headers.get('X-Papercraft-User');
+      if (res.ok && !res.redirected && resOwner && resOwner === activeOwner) {
+        await data.put('/_sw/u/' + encodeURIComponent(resOwner) + apiPath, res);
+      }
     }
   } catch {}
 }
@@ -130,7 +136,7 @@ function withStoryLock(storyId, fn) {
 }
 
 async function handleUnauthorized() {
-  if (!isExplicitSignOut()) await clearOfflineData(true);
+  if (!isExplicitSignOut(scopeLoggedOutAt)) await clearOfflineData(true);
   location.href = '/login';
   throw new Error('Authentication required.');
 }

@@ -29,6 +29,10 @@ function clearPrivateCaches() {
   );
 }
 
+function ownerDataKey(owner, pathname) {
+  return '/_sw/u/' + encodeURIComponent(owner) + pathname;
+}
+
 async function getSwOwner() {
   try {
     const data = await caches.open(DATA_CACHE);
@@ -36,11 +40,6 @@ async function getSwOwner() {
     if (marker) {
       const id = (await marker.text()).trim();
       if (id) return id;
-    }
-    const meRes = await data.match('/api/me');
-    if (meRes) {
-      const me = await meRes.json();
-      if (me?.id) return me.id;
     }
   } catch {}
   return '';
@@ -170,19 +169,26 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Catalog and session identity: network-first; best-effort write never breaks valid network response.
+  // Catalog and session identity: network-first; owner-scoped cache prevents cross-tenant mixups.
   if (url.pathname === '/api/catalog' || url.pathname === '/api/me') {
     event.respondWith(
       fetch(request)
         .then(res => {
-          if (res.status === 401) void clearPrivateCaches();
-          else if (res.ok && !res.redirected) bestEffortPut(DATA_CACHE, url.pathname, res);
+          if (res.status === 401) {
+            void clearPrivateCaches();
+          } else if (res.ok && !res.redirected) {
+            const owner = res.headers.get('X-Papercraft-User');
+            if (owner) bestEffortPut(DATA_CACHE, ownerDataKey(owner, url.pathname), res);
+          }
           return res;
         })
         .catch(async () => {
-          const data = await caches.open(DATA_CACHE);
-          const cached = await data.match(url.pathname);
-          if (cached) return cached;
+          const owner = await getSwOwner();
+          if (owner) {
+            const data = await caches.open(DATA_CACHE);
+            const cached = await data.match(ownerDataKey(owner, url.pathname));
+            if (cached) return cached;
+          }
           return new Response(JSON.stringify({ error: 'Offline' }), {
             status: 503,
             headers: { 'Content-Type': 'application/json' }

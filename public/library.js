@@ -45,7 +45,18 @@ if (me?.id && !signedOut) {
   await ensureAccountScope(me.id);
   sessionLoggedOutAt = readPreference('loggedOutAt', 0);
 }
-catalog = meState.expired || signedOut ? null : await loadCatalog().catch(() => null);
+if (!meState.expired && !signedOut) {
+  try {
+    catalog = await loadCatalog();
+  } catch (err) {
+    if (err?.status === 401) {
+      signedOut = true;
+      if (!isExplicitSignOut(sessionLoggedOutAt)) await clearOfflineData(true);
+      location.href = '/login';
+    }
+    catalog = null;
+  }
+}
 if (!signedOut && isExplicitSignOut(sessionLoggedOutAt)) {
   signedOut = true;
   location.href = '/login';
@@ -81,7 +92,14 @@ function coverCanvas(entry) {
         const loaded = await loadStory(entry);
         loaded.createScene(canvas, { still: true }).render({ page: 0, beat: 0, time: 3000, enteredAt: 0, actionAt: 0 });
       }
-    } catch {}
+    } catch (err) {
+      if (err?.status === 401 && !signedOut) {
+        signedOut = true;
+        $('books').replaceChildren();
+        if (!isExplicitSignOut(sessionLoggedOutAt)) await clearOfflineData(true);
+        location.href = '/login';
+      }
+    }
   };
   requestAnimationFrame(() => { void paint(); });
   return canvas;
