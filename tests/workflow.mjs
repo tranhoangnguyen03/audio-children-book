@@ -5,7 +5,7 @@ import {build} from 'esbuild';
 import {story} from '../samples/lantern.mjs';
 await build({entryPoints:['server/mcp.ts','server/story.ts'],outdir:'/tmp/story-workflow-test',bundle:true,platform:'node',format:'esm',outExtension:{'.js':'.mjs'}});
 const {handleMCP}=await import('/tmp/story-workflow-test/mcp.mjs');
-const {passages}=await import('/tmp/story-workflow-test/story.mjs');
+const {passages,validateStory}=await import('/tmp/story-workflow-test/story.mjs');
 await build({entryPoints:['server/api.ts'],outfile:'/tmp/story-workflow-test/api.mjs',bundle:true,platform:'node',format:'esm'});
 const {handleAPI}=await import('/tmp/story-workflow-test/api.mjs');
 const db=new DatabaseSync(':memory:');for(const file of readdirSync('drizzle').filter(f=>f.endsWith('.sql')).sort())db.exec(readFileSync('drizzle/'+file,'utf8'));
@@ -516,4 +516,45 @@ try{
  const lease=(await worker('claim')).data;await worker('advance',lease);const result=(await worker('advance',lease)).data;assert.equal(result.status,'complete',JSON.stringify(result));assert.equal(structureCalls,2);
  const changed=(await api('drafts/'+sd.id)).data;assert.equal(changed.brief.signaturePhrases.phrases[0].page,4);assert.equal(changed.brief.signaturePhrases.phrases[0].text,fullPages[0].passages.vi[0]);assert.deepEqual(changed.brief.studio.scriptPages[3],originalScripts[0]);assert.equal(changed.latest_version,sv.versionId);
  console.log('PASS: quote conflict pauses without edits, clarification survives, structural worker preserves verbatim quotes and existing versions.');
+}finally{globalThis.fetch=realFetch;}
+
+// Fix A: payload ceiling allows richly layered 20-page books while capping individual pages, and batch jobs attach rendered cast + previousPage continuity anchors.
+const richPage=structuredClone(fullPages[0]);
+const padCmd=' L10 10 L20 20 L30 30 L40 40 L50 50 L60 60 L70 70 L80 80 L90 90 L100 100'.repeat(10);
+richPage.art.layers=[{id:'rich-layer',paths:Array.from({length:35},(_,k)=>({d:`M0 ${k}${padCmd} Z`,fill:'#abcdef'}))}];
+const twentyPageStory={title:story.title,description:story.description,renderer:'paper-layers',pages:Array.from({length:20},()=>structuredClone(richPage))};
+assert.ok(JSON.stringify(twentyPageStory).length>450000);
+assert.equal(validateStory(twentyPageStory).pages.length,20);
+const oversizedPage=structuredClone(richPage);
+oversizedPage.art.layers=Array.from({length:4},()=>({id:'big',paths:Array.from({length:39},()=>({d:`M0 0${padCmd.repeat(2)} Z`,fill:'#123456'}))}));
+assert.throws(()=>validateStory({...twentyPageStory,pages:[oversizedPage]}),/Page 1 is too large/);
+
+const contDraft=await call('create_story_draft',{title:'Continuity fixture',idea:'Attach cast and previous page frames.'});
+const contScripts=Object.fromEntries(fullPages.slice(0,4).map((p,i)=>[i,{title:p.title.vi,vi:p.passages.vi,en:p.passages.en}]));
+const contInit=await call('save_story_brief',{draftId:contDraft.id,briefRevision:1,brief:{studio:{scriptPages:contScripts,visual:{material:'Cut paper',characters:'Fox',palette:['#abcdef'],prototypeStory:{...story,pages:[story.pages[0]]}},decisions:{story:{status:'accepted'},scenes:{status:'accepted'},style:{status:'accepted'},batches:{status:'accepted'}}}}});
+const contV1=await call('save_story_version',{draftId:contDraft.id,briefRevision:contInit.brief_revision,baseVersionId:null,story:{...story,pages:fullPages.slice(0,2)},notes:'Pages 1-2'});
+const contV1Draft=(await api('drafts/'+contDraft.id)).data;
+const contBrief=await call('save_story_brief',{draftId:contDraft.id,briefRevision:contV1Draft.brief_revision,brief:{studio:{...contInit.brief.studio,decisions:{story:{status:'accepted'},scenes:{status:'accepted'},style:{status:'accepted'},['batch:'+contV1.versionId+':0']:{status:'accepted',at:new Date().toISOString()}}}}});
+let contCalls=[];
+globalThis.fetch=async(url,options)=>{
+ const {messages}=JSON.parse(options.body),content=messages[1].content;
+ assert.ok(Array.isArray(content),'Batch worker call did not include rendered continuity frames');
+ const ctx=JSON.parse(content[0].text),imgs=content.slice(1).map(c=>c.image_url?.url);
+ contCalls.push({page:ctx.request.page,previousPage:ctx.previousPage?.page,labels:ctx.frameLabels,imgs});
+ assert.equal(ctx.previousPage?.page,2);
+ assert.ok(ctx.frameLabels.some(l=>l.includes('Visual prototype 1')));
+ assert.ok(ctx.frameLabels.some(l=>l.includes('Previous completed page 2')));
+ assert.equal(imgs.length,2);
+ return Response.json({choices:[{message:{content:JSON.stringify({pages:[{...fullPages[ctx.request.page-1],passages:undefined}],summary:'Continuity page '+ctx.request.page})}}]});
+};
+try{
+ const q=await api(`drafts/${contDraft.id}/jobs`,'POST',{requestId:'continuity-worker-fixture-01',stage:'batches',page:2,briefRevision:contBrief.brief_revision});
+ assert.equal(q.status,202);
+ const controller=new AbortController();
+ await runWorker({origin:'https://test',siteToken:'fixture-site-token',workerKey:'worker-fixture',signal:controller.signal,renderFrames:renderPrototypeFrames,
+  fetchImpl:async(url,options)=>handleAPI(new Request(url,options),env),
+  onEvent:line=>{const ev=JSON.parse(line);if(ev.event==='complete')controller.abort();if(['failed','worker_error'].includes(ev.event))throw Error(line);}
+ });
+ assert.equal(contCalls.length,2);
+ console.log('PASS: 20-page story (>450 KB) validates, per-page cap enforces bounds, and batch worker attaches prototype + previousPage frames.');
 }finally{globalThis.fetch=realFetch;}

@@ -1,9 +1,12 @@
 import {loadCatalog, loadStory, preferredLanguage, readPreference, writePreference, canSaveOnDevice} from './preferences.js';
 import {ui} from './ui.js';
+import {registerPWA, isStoryOffline, cacheFavoriteStory, removeOfflineStory, syncFavoriteCaches, clearOfflineData, isIosSafariNotStandalone} from './offline.js';
 
+registerPWA();
 const $ = id => document.getElementById(id);
 let language = preferredLanguage();
 let favoritesOnly = false;
+const downloadState = new Map();
 const [catalog, me] = await Promise.all([
   loadCatalog().catch(() => null),
   fetch('/api/me').then(r => r.ok ? r.json() : null).catch(() => null)
@@ -94,18 +97,43 @@ function render() {
   $('story-count').textContent = text.count(entries.length);
   $('shelf-status').textContent = !catalog ? text.shelfError : entries.length || showOnboarding ? '' : text.empty;
   $('shelf-status').hidden = Boolean((catalog && entries.length) || showOnboarding);
+  const offline = !navigator.onLine;
+  const offlineBanner = $('offline-banner');
+  offlineBanner.hidden = !offline;
+  offlineBanner.textContent = offline ? text.offlineBanner : '';
+  const installTip = $('install-tip');
+  if (!offline && isIosSafariNotStandalone()) {
+    installTip.hidden = false;
+    installTip.replaceChildren();
+    const tipText = document.createElement('span');
+    tipText.textContent = text.iosInstallTip;
+    const closeTip = document.createElement('button');
+    closeTip.type = 'button';
+    closeTip.textContent = text.dismiss;
+    closeTip.onclick = () => { writePreference('dismissInstallTip', true); installTip.hidden = true; };
+    installTip.append(tipText, closeTip);
+  } else {
+    installTip.hidden = true;
+  }
   $('books').replaceChildren();
   for (const entry of entries) {
     const progress = readPreference('progress:' + entry.id, null);
     const favorite = readPreference('favorite:' + entry.id, false);
+    const offlineReady = isStoryOffline(entry);
+    const dl = downloadState.get(entry.id);
+    const blockedOffline = offline && !offlineReady;
     const resume = progress && !progress.completed && (progress.page > 0 || progress.beat > 0);
     const href = './reader.html?story=' + encodeURIComponent(entry.id);
     const card = document.createElement('article');
-    card.className = 'book-card';
+    card.className = 'book-card' + (blockedOffline ? ' offline-unavailable' : '');
     const cover = document.createElement('a');
     cover.className = 'book-cover';
     cover.href = href;
     cover.setAttribute('aria-label', text.read + ' · ' + entry.title[language]);
+    if (blockedOffline) {
+      cover.setAttribute('aria-disabled', 'true');
+      cover.onclick = e => e.preventDefault();
+    }
     const title = document.createElement('h2');
     title.textContent = entry.title[language];
     cover.append(title, coverCanvas(entry));
@@ -120,18 +148,59 @@ function render() {
     heart.textContent = favorite ? '♥' : '♡';
     heart.setAttribute('aria-label', favorite ? text.removeFavorite : text.addFavorite);
     heart.setAttribute('aria-pressed', String(favorite));
-    heart.onclick = () => {
-      writePreference('favorite:' + entry.id, !favorite);
+    heart.onclick = async () => {
+      const nextFav = !favorite;
+      writePreference('favorite:' + entry.id, nextFav);
+      if (nextFav) {
+        downloadState.set(entry.id, { status: 'downloading', done: 0, total: 0 });
+        render();
+        try {
+          await cacheFavoriteStory(entry, progress => {
+            downloadState.set(entry.id, { status: 'downloading', ...progress });
+            render();
+          });
+          downloadState.delete(entry.id);
+        } catch {
+          downloadState.set(entry.id, { status: 'error' });
+        }
+      } else {
+        downloadState.delete(entry.id);
+        await removeOfflineStory(entry.id);
+      }
       render();
     };
     meta.append(count, heart);
+    let badge = null;
+    if (dl?.status === 'downloading') {
+      badge = document.createElement('span');
+      badge.className = 'offline-badge downloading';
+      badge.textContent = text.downloading(dl.done, dl.total);
+    } else if (dl?.status === 'error') {
+      badge = document.createElement('span');
+      badge.className = 'offline-badge unavailable';
+      badge.textContent = text.offlineFailed;
+    } else if (favorite && offlineReady) {
+      badge = document.createElement('span');
+      badge.className = 'offline-badge';
+      badge.textContent = text.offlineReady;
+    } else if (blockedOffline) {
+      badge = document.createElement('span');
+      badge.className = 'offline-badge unavailable';
+      badge.textContent = text.offlineUnavailable;
+    }
     const description = document.createElement('p');
     description.textContent = entry.description[language];
     const open = document.createElement('a');
     open.className = 'primary book-open';
     open.href = href;
-    open.textContent = resume ? text.continuePage(Math.min(progress.page + 1, entry.pageCount)) : progress?.completed ? text.again : text.read;
-    details.append(meta, description, open);
+    if (blockedOffline) {
+      open.setAttribute('aria-disabled', 'true');
+      open.onclick = e => e.preventDefault();
+    }
+    open.textContent = blockedOffline ? text.offlineUnavailable : resume ? text.continuePage(Math.min(progress.page + 1, entry.pageCount)) : progress?.completed ? text.again : text.read;
+    details.append(meta);
+    if (badge) details.append(badge);
+    details.append(description, open);
     card.append(cover, details);
     $('books').append(card);
   }
@@ -148,9 +217,17 @@ $('english').onclick = () => changeLanguage('en');
 $('vietnamese').onclick = () => changeLanguage('vi');
 $('all').onclick = () => { favoritesOnly = false; render(); };
 $('favorites').onclick = () => { favoritesOnly = true; render(); };
-$('logout-btn').onclick = () => {
+$('logout-btn').onclick = async () => {
+  await clearOfflineData().catch(() => {});
   fetch('/logout', { method: 'POST', headers: { Accept: 'application/json' } }).then(() => { location.href = '/login'; }).catch(() => {});
 };
+window.addEventListener('online', render);
+window.addEventListener('offline', render);
 window.addEventListener('pageshow', render);
 window.addEventListener('storage', render);
 render();
+void syncFavoriteCaches(catalog, (id, state) => {
+  if (state.status === 'ready') downloadState.delete(id);
+  else downloadState.set(id, state);
+  render();
+});

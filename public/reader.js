@@ -1,5 +1,8 @@
 import {loadCatalog, loadStory, loadPreview, preferredLanguage, readPreference, writePreference, canSaveOnDevice} from './preferences.js';
 import {ui} from './ui.js';
+import {registerPWA} from './offline.js';
+
+registerPWA();
 
 const $ = id => document.getElementById(id);
 const audio = $('narration');
@@ -29,12 +32,26 @@ function saveProgress() {
   $('reader-storage-note').textContent = ui[language].unsaved;
 }
 
+function updateMediaSession() {
+  if (!('mediaSession' in navigator) || !story) return;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: story.pages[page].title[language],
+      artist: story.title[language],
+      album: 'Papercraft Studio',
+      artwork: [{ src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' }]
+    });
+    navigator.mediaSession.playbackState = readAloud ? 'playing' : 'paused';
+  } catch {}
+}
+
 function updateAudioControls(message) {
   const text = ui[language];
   $('listen').textContent = readAloud ? text.stop : text.readToMe;
   $('listen').setAttribute('aria-pressed', String(readAloud));
   $('listen').disabled = busy;
   $('voice-status').textContent = message || (readAloud ? text.reading : text.ready(story.narration.voice));
+  updateMediaSession();
 }
 
 function clearAudio() {
@@ -297,6 +314,39 @@ try {
     saveProgress();
     stopReading();
     cancelAnimationFrame(frame);
+    if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+  });
+  let wakeLock = null;
+  const keepAwake = () => {
+    if (document.visibilityState === 'visible' && navigator.wakeLock?.request) {
+      navigator.wakeLock.request('screen').then(lock => {
+        wakeLock = lock;
+        lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+      }).catch(() => {});
+    }
+  };
+  document.addEventListener('visibilitychange', keepAwake);
+  keepAwake();
+  if ('mediaSession' in navigator) {
+    try {
+      navigator.mediaSession.setActionHandler('play', () => { if (!readAloud && !$('listen').disabled) $('listen').click(); });
+      navigator.mediaSession.setActionHandler('pause', () => { if (readAloud) stopReading(); });
+      navigator.mediaSession.setActionHandler('previoustrack', () => { if (!$('back').hidden && !$('back').disabled) $('back').click(); });
+      navigator.mediaSession.setActionHandler('nexttrack', () => { if (!$('next').disabled) advance(); });
+    } catch {}
+  }
+  window.addEventListener('keydown', e => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.key === 'ArrowRight') {
+      if (!$('next').disabled) { e.preventDefault(); advance(); }
+    } else if (e.key === 'ArrowLeft') {
+      if (!$('back').hidden && !$('back').disabled) { e.preventDefault(); $('back').click(); }
+    } else if (e.key === ' ') {
+      if (tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY' || e.target?.getAttribute?.('role') === 'button') return;
+      if (!$('listen').disabled) { e.preventDefault(); $('listen').click(); }
+    }
   });
   window.addEventListener('pageshow', event => {
     if (event.persisted) {

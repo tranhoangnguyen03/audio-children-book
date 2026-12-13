@@ -25,6 +25,11 @@ async function api(path,body,headers={}){const response=await fetch(origin+'/api
 async function mcp(name,args){const response=await fetch(origin+'/mcp',{method:'POST',headers:{Authorization:auth,'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});const value=await response.json();assert.ok(!value.result.isError,JSON.stringify(value));return JSON.parse(value.result.content[0].text);}
 try{
  await start();assert.equal((await fetch(origin+'/api/drafts')).status,401);
+ assert.equal((await fetch(origin+'/api/catalog')).status,401);
+ assert.equal((await fetch(origin+'/api/audio/nonexistent.mp3')).status,401);
+ const pwaManifest=await fetch(origin+'/manifest.webmanifest');assert.equal(pwaManifest.status,200);assert.ok(pwaManifest.headers.get('content-type')?.includes('manifest+json'));
+ assert.equal((await fetch(origin+'/sw.js')).status,200);
+ assert.equal((await fetch(origin+'/icons/icon-192.png')).status,200);
  const unauthStudio=await fetch(origin+'/studio.html');assert.equal(unauthStudio.status,401);assert.equal(unauthStudio.headers.get('www-authenticate'),null);
  const badLogin=await fetch(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({identifier:'nguyen',password:'wrong-password-1234',next:'/studio.html'})});
  assert.equal(badLogin.status,401);

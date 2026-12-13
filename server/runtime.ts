@@ -23,6 +23,7 @@ export async function generateCheckpoint(env:any,input:any){
  if(stage==='batches'&&d.brief.studio?.decisions?.batches?.status==='outdated')insist(page===0,'Start the updated story with its first page batch.',409);
  if(stage==='batches')insist(page>=0&&page<script.length&&page<=(v?.story.pages.length||0),'Choose the next batch or an existing one.');
  if(input.frames)validateFrames(input.frames);
+ if(input.referenceFrames)validateFrames(input.referenceFrames);
  const plan=batchPlan(script.length,v,d.brief.studio),batch=plan.find(b=>b.page===page);
  if(stage==='batches')insist(batch,'Choose the start of a planned batch.');
  const batchSize=batch?.count||2;
@@ -69,8 +70,11 @@ export async function generateCheckpoint(env:any,input:any){
      if(job.partial.pages[key]){reportPages('Reusing saved page '+(index+1));return;}
      const started=Date.now(),state=pageProgress[offset];
      try{
-     const ctx={...context,request:{...context.request,page:index+1,count:1},existingPages:v?.story.pages[index]?[{page:index+1,...v.story.pages[index]}]:undefined};
-     const frames=(input.frames||[]).filter((f:any)=>f.label.startsWith('Page '+(index+1)+','));
+     const prevIndex=index-1;
+     const prevSource=prevIndex>=0?(job.partial.pages[String(prevIndex)]||v?.story.pages[prevIndex]||(page>0?v?.story.pages[page-1]:null)):null;
+     const prevNum=prevSource?(job.partial.pages[String(prevIndex)]||v?.story.pages[prevIndex]?prevIndex+1:page):null;
+     const ctx={...context,request:{...context.request,page:index+1,count:1},previousPage:prevSource?{page:prevNum,...prevSource}:undefined,existingPages:v?.story.pages[index]?[{page:index+1,...v.story.pages[index]}]:undefined};
+     const frames=[...(input.referenceFrames||[]),...(input.frames||[]).filter((f:any)=>f.label.startsWith('Page '+(index+1)+','))];
      const format=reviseArt?batchRevisionFormat+'\nFor THIS request revise only page '+(index+1)+'. Return pageEdits:[] if this page does not need changes.':stageFormats.batches+'\nFor THIS request return pages containing EXACTLY ONE page: page '+(index+1)+'. The parent reviews the planned batch; other pages are prepared separately.';
      const unit=await runModel(format,ctx,frames,n=>{state.receivedChars=n;state.elapsedMs=Date.now()-started;live.lastModelAt=new Date().toISOString();if(Date.now()-lastSent>1500){lastSent=Date.now();reportPages();}});text(unit.summary,'Page summary',2000);
      let result;

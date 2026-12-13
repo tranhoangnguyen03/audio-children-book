@@ -25,7 +25,14 @@ export const ui = {
       'Review the bilingual script, scene actions, and cut-paper animations step by step.',
       'Publish your chosen version and read or listen together on any device.'
     ],
-    onboardingCta: 'Create your first story'
+    onboardingCta: 'Create your first story',
+    offlineBanner: 'You are offline — showing saved favourite stories.',
+    offlineReady: 'Available offline',
+    downloading: (done, total) => total ? `Saving offline (${done}/${total})…` : 'Saving offline…',
+    offlineFailed: 'Offline save paused. Try hearting again online.',
+    offlineUnavailable: 'Connect to open',
+    iosInstallTip: 'Install this bookshelf: tap Share then Add to Home Screen.',
+    dismiss: 'Dismiss'
   },
   vi: {
     shelf:'Tủ sách của bé', library:'Tủ sách', parentWorkspace:'Góc phụ huynh', choose:'Chọn một câu chuyện',
@@ -53,6 +60,13 @@ export const ui = {
       'Duyệt lời kể song ngữ, cảnh diễn và hoạt ảnh cắt giấy theo từng bước.',
       'Xuất bản phiên bản ưng ý để đọc và nghe cùng bé trên mọi thiết bị.'
     ],
-    onboardingCta: 'Tạo truyện đầu tiên'
+    onboardingCta: 'Tạo truyện đầu tiên',
+    offlineBanner: 'Đang ngoại tuyến — chỉ mở được truyện yêu thích đã lưu.',
+    offlineReady: 'Sẵn sàng ngoại tuyến',
+    downloading: (done, total) => total ? `Đang lưu ngoại tuyến (${done}/${total})…` : 'Đang lưu ngoại tuyến…',
+    offlineFailed: 'Lưu ngoại tuyến bị gián đoạn. Thử lại khi có mạng.',
+    offlineUnavailable: 'Cần có mạng để mở',
+    iosInstallTip: 'Cài vào màn hình chính: nhấn Chia sẻ rồi chọn Thêm vào MH chính.',
+    dismiss: 'Đóng'
   }
 };

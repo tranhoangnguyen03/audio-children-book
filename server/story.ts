@@ -36,8 +36,9 @@ export function validateStory(s:any){
         }
       }
     }
+    insist(JSON.stringify(p).length<120000,`Page ${i+1} is too large.`);
   }
-  insist(JSON.stringify(s).length<450000,'The story package is too large.');
+  insist(JSON.stringify(s).length<2000000,'The story package is too large.');
   // Keep only the supported declarative package. Drafts never run uploaded code.
   return {title:s.title,description:s.description,renderer:s.renderer,pages:s.pages,narration:VOICE};
 }

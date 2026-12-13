@@ -49,8 +49,9 @@ const signupPage=({invite='',username='',email='',error=''}={})=>authShell('Crea
 const resetPage=(token='',error='')=>authShell('Reset password',`<h1>Reset password</h1><p>Choose a new password for your account.</p>${error?`<p class="err" role="alert">${esc(error)}</p>`:''}<form method="post" action="/reset"><input type="hidden" name="token" value="${esc(token)}"><label for="pw">New password (8+ characters)</label><input id="pw" type="password" name="password" autocomplete="new-password" minlength="8" autofocus required><button type="submit">Save new password</button></form><p class="alt"><a href="/login">Back to sign in</a></p>`);
 
 const publicRoot=resolve(root,'public');
-const shareStaticPaths=new Set(['/styles.css','/studio.css','/reader.js','/preferences.js','/ui.js','/paper-layers.js','/stories/little-red/scene.js']);
-const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.mp3':'audio/mpeg','.png':'image/png','.svg':'image/svg+xml'};
+const shareStaticPaths=new Set(['/styles.css','/studio.css','/reader.js','/preferences.js','/ui.js','/paper-layers.js','/offline.js','/stories/little-red/scene.js']);
+const publicPwaPaths=new Set(['/manifest.webmanifest','/sw.js']);
+const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json; charset=utf-8','.mp3':'audio/mpeg','.png':'image/png','.svg':'image/svg+xml'};
 
 const server=createServer(async(req,res)=>{
  try{
@@ -133,6 +134,7 @@ const server=createServer(async(req,res)=>{
   const worker=url.pathname.startsWith('/api/worker/');
   const auth=req.headers.authorization||'';
   const publicShare=(['GET','HEAD'].includes(req.method))&&(url.pathname.startsWith('/api/shared/')||(url.pathname==='/reader.html'&&!!url.searchParams.get('share'))||shareStaticPaths.has(url.pathname));
+  const publicPwa=(['GET','HEAD'].includes(req.method))&&(publicPwaPaths.has(url.pathname)||url.pathname.startsWith('/icons/'));
   let user=null;
   let allowed=false;
   if(worker){
@@ -144,7 +146,7 @@ const server=createServer(async(req,res)=>{
    user=await getSessionUser(env,session);
    allowed=!!user;
   }
-  if(!allowed&&publicShare)allowed=true;
+  if(!allowed&&(publicShare||publicPwa))allowed=true;
 
   if(!allowed){
    if(!worker&&req.method==='GET'&&!url.pathname.startsWith('/api/')&&url.pathname!=='/mcp'&&(req.headers.accept||'').includes('text/html')){

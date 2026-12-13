@@ -68,7 +68,23 @@ export async function workerAction(env:any,action:string,input:any){
    // A worker restart may follow a successful save whose HTTP response was lost.
    if(!(prior?.id===runId&&['complete','needs_input'].includes(prior.status))){
     if(prior?.status==='running'&&Date.now()-Date.parse(prior.updatedAt||prior.startedAt)<330000)return {waiting:true};
-    const response=await generateCheckpoint(wEnv,{...request,draftId:j.draft_id,briefRevision:prior?.id===runId?d.brief_revision:state.round===0?request.briefRevision:d.brief_revision,message:state.message,frames:state.frames||undefined,resume:prior?.id===runId||request.resume===true,backgroundJobId:runId});
+    let referenceFrames:any[]|undefined;
+    if(request.stage==='batches'&&!state.frames){
+     const protoPages=d.brief.studio?.visual?.prototypeStory?.pages||[];
+     const prevVersion=request.page>0&&d.latest_version?await getVersion(wEnv,d.latest_version):null;
+     const prevPage=request.page>0&&prevVersion?.story?.pages?.[request.page-1]?prevVersion.story.pages[request.page-1]:null;
+     const refPages=[...protoPages,...(prevPage?[prevPage]:[])];
+     if(refPages.length){
+      if(!input.frames)return {needsFrames:true,story:{title:{en:d.title,vi:d.title},description:{en:'Visual continuity references',vi:'Visual continuity references'},renderer:'paper-layers',pages:refPages}};
+      referenceFrames=[];
+      for(let i=0;i<refPages.length;i++){
+       const matching=input.frames.filter((f:any)=>typeof f.label==='string'&&f.label.startsWith('Page '+(i+1)+','));
+       const picked=matching[matching.length-1];
+       if(picked)referenceFrames.push({label:i<protoPages.length?'Visual prototype '+(i+1)+' (cast and style reference)':'Previous completed page '+request.page+' (continuity reference)',image:picked.image});
+      }
+     }
+    }
+    const response=await generateCheckpoint(wEnv,{...request,draftId:j.draft_id,briefRevision:prior?.id===runId?d.brief_revision:state.round===0?request.briefRevision:d.brief_revision,message:state.message,frames:state.frames||undefined,referenceFrames,resume:prior?.id===runId||request.resume===true,backgroundJobId:runId});
     const reader=response.body!.getReader(),decoder=new TextDecoder();let buffer='',failure:any=null;
     const consume=(line:string)=>{if(!line.trim())return;const event=JSON.parse(line);if(event.type==='error')failure=event;};
     while(true){const r=await reader.read();if(r.done)break;buffer+=decoder.decode(r.value,{stream:true});let end;while((end=buffer.indexOf('\n'))>=0){consume(buffer.slice(0,end));buffer=buffer.slice(end+1);}}if(buffer.trim())consume(buffer);

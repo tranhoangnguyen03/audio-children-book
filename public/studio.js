@@ -3,6 +3,7 @@ import {mountStudioPlayer} from './studio-player.js';
 import {captureFrames} from './inspection.js';
 import {establishedDefaults} from './established.js';
 import {createScene} from './paper-layers.js';
+import {clearOfflineData} from './offline.js';
 const $=id=>document.getElementById(id);
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const steps=[['story','Story & script','What your child hears'],['scenes','Scene direction','Who acts, what changes'],['style','Visual world','Cast, colour & paper'],['batches','Playable batches','Up to five synthesis rounds'],['publish','Review & publish','Choose the shelf version']];
@@ -187,7 +188,7 @@ $('brief-cancel').onclick=()=>$('brief-editor').close();
 $('brief-edit-form').onsubmit=e=>{e.preventDefault();act(e.submitter,async()=>{const values=Object.fromEntries(new FormData(e.target));await api('drafts/'+draft.id+'/brief',{method:'PUT',body:JSON.stringify({briefRevision:draft.brief_revision,title:values.title,brief:values})});$('brief-editor').close();await reload();notice('Story brief saved. Discuss any plot or source changes before the next build.');});};
 $('new-draft').onclick=()=>{if(canLeave()){dirty=false;wizardStep=0;history.pushState({},'','/studio.html');wizardRender();}};
 if($('admin-btn'))$('admin-btn').onclick=()=>{if(canLeave()){dirty=false;history.pushState({},'','/studio.html?admin=1');renderAdmin().catch(e=>notice(e.message));}};
-if($('logout-btn'))$('logout-btn').onclick=()=>{fetch('/logout',{method:'POST',headers:{Accept:'application/json'}}).then(()=>{location.href='/login';}).catch(()=>{});};
+if($('logout-btn'))$('logout-btn').onclick=async()=>{await clearOfflineData().catch(()=>{});fetch('/logout',{method:'POST',headers:{Accept:'application/json'}}).then(()=>{location.href='/login';}).catch(()=>{});};
 window.addEventListener('beforeunload',e=>{if(dirty||generating&&!durableEnabled){e.preventDefault();e.returnValue='';}});
 window.addEventListener('popstate',()=>init().catch(e=>notice(e.message)));
 async function init(){
