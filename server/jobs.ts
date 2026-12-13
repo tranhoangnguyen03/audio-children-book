@@ -13,7 +13,7 @@ export async function latestJob(env:any,draftId:string){await getDraft(env,draft
 export async function enqueueJob(env:any,input:any){
  insist(backgroundReady(env),'The background worker is not enabled yet.',503);
  const d=await getDraft(env,input.draftId);
- const existing=await activeJob(env,input.draftId);if(existing){if(input.stage==='edit'||input.stage==='story'&&input.message?.trim())insist(existing.id===input.requestId,'Another request is already running. Your new comment has not been submitted.',409);return jobStatus(env,existing.id);}
+ const existing=await activeJob(env,input.draftId);if(existing){if(input.stage==='edit'||(input.stage==='story'||input.stage==='scenes')&&input.message?.trim())insist(existing.id===input.requestId,'Another request is already running. Your new comment has not been submitted.',409);return jobStatus(env,existing.id);}
  const previous=await one(env,'SELECT id,draft_id FROM studio_jobs WHERE id=?',input.requestId);
  if(previous){insist(previous.draft_id===input.draftId,'Job belongs to another story.',409);return jobStatus(env,previous.id);}
  insist(d.brief_revision===input.briefRevision,'Refresh before preparing this checkpoint.',409);
@@ -29,17 +29,17 @@ export async function enqueueJob(env:any,input:any){
   input={draftId:d.id,requestId:input.requestId,briefRevision:d.brief_revision,stage:'edit',page:input.page||0,contextPage:input.contextPage??input.page??0,versionId:v.id,message:input.message.trim()};
  }
  const base=d.latest_version?await getVersion(env,d.latest_version):null;
- const storyboard=input.stage==='story'&&typeof input.message==='string'&&!!input.message.trim()&&scriptsFor(d,base).length>0;
+ const storyboard=(input.stage==='story'||input.stage==='scenes')&&typeof input.message==='string'&&!!input.message.trim()&&scriptsFor(d,base).length>0&&(input.stage==='story'||Object.keys(d.brief.studio?.scenePages||{}).length>0);
  if(storyboard){
   insist(input.message.length<=4000,'Describe the change in up to 4000 characters.');
   const last=decode(await one(env,'SELECT * FROM studio_jobs WHERE draft_id=? ORDER BY created_at DESC LIMIT 1',d.id));
   let message=input.message.trim();
   if(last?.state.phase==='storyboard_question'&&last.request.briefRevision===d.brief_revision)message=last.state.message+'\nQuestion: '+last.state.plan.question+'\nParent answer: '+message;
-  input={draftId:d.id,requestId:input.requestId,briefRevision:d.brief_revision,stage:'story',page:input.page||0,versionId:d.latest_version,storyRevision:true,message};
+  input={draftId:d.id,requestId:input.requestId,briefRevision:d.brief_revision,stage:input.stage,page:input.page||0,versionId:d.latest_version,storyRevision:true,message};
  }else delete input.storyRevision;
  const state={storyRevision:storyboard,phase:storyboard?'storyboard_plan':input.stage==='edit'?'edit_plan':input.stage==='narration'||input.reuse&&input.stage==='batches'?'narration':input.reuse&&input.stage==='style'?'inspect':'generate',round:0,versionId:input.versionId||null,message:input.message||'',frames:input.frames||null};
  const date=now();const insert=env.DB.prepare("INSERT INTO studio_jobs (id,draft_id,request,state,status,created_at,updated_at) SELECT ?,?,?,?,'queued',?,? WHERE NOT EXISTS (SELECT 1 FROM studio_jobs WHERE draft_id=? AND status IN ('queued','running'))").bind(input.requestId,d.id,JSON.stringify(input),JSON.stringify(state),date,date,d.id);
- if(input.stage==='edit'||storyboard)await env.DB.batch([insert,env.DB.prepare('INSERT INTO feedback (id,draft_id,version_id,text,created_at) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM studio_jobs WHERE id=?)').bind(input.requestId,d.id,input.versionId||null,(storyboard?'[story] ':'[edit] ')+input.message,date,input.requestId)]);
+ if(input.stage==='edit'||storyboard)await env.DB.batch([insert,env.DB.prepare('INSERT INTO feedback (id,draft_id,version_id,text,created_at) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM studio_jobs WHERE id=?)').bind(input.requestId,d.id,input.versionId||null,(storyboard?'['+input.stage+'] ':'[edit] ')+input.message,date,input.requestId)]);
  else await insert.run();
  console.info('studio.job.queued',JSON.stringify({jobId:input.requestId,stage:input.stage,draftId:d.id}));
  const queued=await activeJob(env,d.id);insist(queued,'Could not queue this job. Retry.',409);if(input.stage==='edit'||storyboard)insist(queued.id===input.requestId,'Another request started first. Your new comment has not been submitted.',409);return jobStatus(env,queued.id);

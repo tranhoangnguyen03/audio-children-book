@@ -30,8 +30,8 @@ export async function studioAction(env:any,input:any){
   studio.scenePages[page]=Object.fromEntries(['start','action','target','trigger','result'].map(k=>[k,c[k]]));
   studio.decisions.scenes={status:'needs_review'};studio.decisions.style={status:'outdated'};studio.decisions.batches={status:'outdated'};
  }else if(input.kind==='style'){
-  const c=input.content;text(c.material,'Paper style',3000);text(c.characters,'Character direction',4000);
-  insist(Array.isArray(c.palette)&&c.palette.length>0&&c.palette.length<=8&&c.palette.every((x:any)=>/^#[0-9a-f]{6}$/i.test(x)),'Choose up to eight palette colours.');
+  const c=input.content;text(c.material,'Paper style',3000);text(c.characters,'Character direction',6000);
+  insist(Array.isArray(c.palette)&&c.palette.length>0&&c.palette.length<=8&&c.palette.every((x:any)=>/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(x)),'Choose up to eight palette colours.');
   insist(Array.isArray(c.prototypes)&&c.prototypes.length<=16,'Use up to sixteen prototype references.');
   for(const p of c.prototypes){text(p.label,'Prototype label',120);insist(typeof p.url==='string'&&p.url.startsWith('https://'),'Prototype images need an HTTPS URL.');}
   studio.visual={...studio.visual,material:c.material,characters:c.characters,palette:c.palette,prototypes:c.prototypes,...(studio.visual?.prototypeStory?{qa:{status:'needs_changes',issues:['Update the prototypes to match the parent’s edited visual direction.']}}:{})};
@@ -41,7 +41,7 @@ export async function studioAction(env:any,input:any){
   const key=input.stage==='batches'?'batch:'+v?.id+':'+page:input.stage;
   if(input.stage==='story')insist(v?.story.pages.length||Object.keys(studio.scriptPages).length||brief.scriptStoryboard?.pages?.length,'Create a storyboard before accepting it.');
   if(input.stage==='scenes')insist(Object.keys(studio.scenePages).length||brief.sceneDirection?.length,'Add scene direction before accepting it.');
-  if(input.stage==='style')insist((studio.visual?.prototypeStory?.pages?.length&&studio.visual?.qa?.status==='passed')||studio.visual?.prototypes?.length||brief.checkpoints?.visualStyle?.status==='accepted','Add actual prototype references before accepting the visual style.');
+  if(input.stage==='style')insist(studio.visual?.prototypeStory?.pages?.length||studio.visual?.prototypes?.length||brief.checkpoints?.visualStyle?.status==='accepted','Add actual prototype references before accepting the visual style.');
   if(input.stage==='batches')insist(v&&Number.isInteger(page)&&page>=0&&page<v.story.pages.length,'Choose an existing page batch.');
   studio.decisions[key]={status:'accepted',versionId:v?.id||null,briefRevision:d.brief_revision,parentEvidence:'Accepted in the parent workspace',at:new Date().toISOString()};
  }else insist(false,'Unknown studio action.');

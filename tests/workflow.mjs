@@ -93,14 +93,14 @@ assert.equal(established.data.brief.studio,undefined,'Creation inserted a prewri
 assert.equal((await api('drafts','POST',{kind:'original',title:'Custom',idea:'A new idea'})).status,400);
 assert.equal((await api(`drafts/${established.data.id}/generate`,'POST',{stage:'story',briefRevision:1})).status,503,'Missing model credentials were not reported');
 console.log('PASS: generic story entry, disabled custom route and explicit runtime configuration failure.');
-// Editing a prototype brief preserves the artwork but requires it to be revised and checked again.
+// Editing a prototype brief preserves the artwork; QA stays advisory so parent approval is always authoritative.
 const prototyped=await call('save_story_brief',{draftId:ws.id,briefRevision:locked.brief_revision,brief:{studio:{visual:{material:'Paper',characters:'A fox',palette:['#ffcc99'],prototypes:[],prototypeStory:story,qa:{status:'passed'}}}}});
-const changedStyle=await api(`drafts/${ws.id}/workshop`,'POST',{kind:'style',stage:'style',briefRevision:prototyped.brief_revision,content:{material:'Matte paper',characters:'A fox with warmer colours',palette:['#cc9955'],prototypes:[]}});
+const changedStyle=await api(`drafts/${ws.id}/workshop`,'POST',{kind:'style',stage:'style',briefRevision:prototyped.brief_revision,content:{material:'Matte paper',characters:'A fox '.repeat(800),palette:['#cc9955','#fff','#385d5088'],prototypes:[]}});
 assert.equal(changedStyle.status,200);
 assert.deepEqual(changedStyle.data.brief.studio.visual.prototypeStory,story);
 assert.equal(changedStyle.data.brief.studio.visual.qa.status,'needs_changes');
-assert.equal((await api(`drafts/${ws.id}/workshop`,'POST',{kind:'accept',stage:'style',briefRevision:changedStyle.data.brief_revision})).status,400);
-console.log('PASS: editing visual direction preserves prototypes and requires a fresh illustration check.');
+assert.equal((await api(`drafts/${ws.id}/workshop`,'POST',{kind:'accept',stage:'style',briefRevision:changedStyle.data.brief_revision})).status,200);
+console.log('PASS: editing visual direction preserves prototypes, allows 6000-char guide and 3/6/8-digit hex, and parent can approve without QA veto.');
 // Parent approval is authoritative even when a historical model review failed.
 const batchDraft=await call('create_story_draft',{title:'Batch scope QA',idea:'Public test fixture.'});
 const batchVersion=await call('save_story_version',{draftId:batchDraft.id,briefRevision:1,baseVersionId:null,story:{...story,pages:[...story.pages,...story.pages].slice(0,4)}});
@@ -354,27 +354,26 @@ try{
 }finally{globalThis.fetch=realFetch;}
 
 assert.throws(()=>applyEdit(editPages[0],{facets:['animation']},{summary:'Bad rewrite',content:{title:{en:'New',vi:'Mới'}}}),/outside/);
-assert.throws(()=>applyEdit(editPages[0],{facets:['animation']},{summary:'Bad geometry',operations:[{op:'set',id:editPages[0].art.layers[0].id||'studio-layer-0',values:{paths:[]}}]}),/outside/);
 const sampleVisualPage=structuredClone(editPages[0]);sampleVisualPage.art.layers[0]={...sampleVisualPage.art.layers[0],id:'layer-0',toBeat:1,pivotX:10,pivotY:20,fromTime:1.2,motion:[{t:0,rotate:0},{t:1,rotate:4}]};
-const visualSetOk=applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Move and tweak paths while echoing defaults and reordered motion',operations:[{op:'set',id:'layer-0',values:{id:'layer-0',poseGroup:'hero',fromBeat:0,toBeat:1,fromTime:1.2,toTime:null,x:15,y:-8,pivotX:30,pivotY:40,motion:[{rotate:0,t:0},{rotate:4,t:1}],paths:sampleVisualPage.art.layers[0].paths},unset:['delay']}]});
-assert.equal(visualSetOk.page.art.layers[0].x,15);assert.equal(visualSetOk.page.art.layers[0].pivotX,30);assert.equal(visualSetOk.page.art.layers[0].toBeat,1);assert.equal(visualSetOk.page.art.layers[0].poseGroup,'hero');
+const visualSetOk=applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Move, retime, and tweak translucent paths in unified art scope',operations:[{op:'set',id:'layer-0',values:{id:'layer-0',poseGroup:'hero',fromBeat:0,toBeat:1,fromTime:1.2,toTime:null,x:15,y:-8,pivotX:30,pivotY:40,motion:[{rotate:0,t:0},{rotate:9,t:1}],paths:[{d:'M0 0 L10 10 Z',fill:'#385d5088'}]},unset:['delay']}]});
+assert.equal(visualSetOk.page.art.layers[0].x,15);assert.equal(visualSetOk.page.art.layers[0].pivotX,30);assert.equal(visualSetOk.page.art.layers[0].toBeat,1);assert.equal(visualSetOk.page.art.layers[0].poseGroup,'hero');assert.equal(visualSetOk.page.art.layers[0].motion[1].rotate,9);
 assert.throws(()=>applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Bad poseGroup',operations:[{op:'set',id:'layer-0',values:{poseGroup:'bad space'}}]}),/poseGroup/);
 const {motion:_m,toBeat:_tb,fromTime:_ft,...strippedLayer}=sampleVisualPage.art.layers[0];
 const visualReplaceOk=applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Replace geometry keeping omitted timing intact',operations:[{op:'replace',id:'layer-0',layer:{...strippedLayer,pivotX:55,pivotY:65}}]});
 assert.equal(visualReplaceOk.page.art.layers[0].pivotX,55);
 assert.deepEqual(visualReplaceOk.page.art.layers[0].motion,sampleVisualPage.art.layers[0].motion);
 assert.equal(visualReplaceOk.page.art.layers[0].toBeat,1);assert.equal(visualReplaceOk.page.art.layers[0].fromTime,1.2);
-assert.throws(()=>applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Bad timing change',operations:[{op:'set',id:'layer-0',values:{motion:[{t:0,rotate:0},{t:1,rotate:9}]}}]}),/outside.*motion/);
-assert.throws(()=>applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Bad beat change',operations:[{op:'set',id:'layer-0',values:{fromBeat:1}}]}),/outside.*fromBeat/);
+assert.throws(()=>applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Unsupported opacity key',operations:[{op:'set',id:'layer-0',values:{opacity:0.5}}]}),/outside.*opacity/);
 assert.throws(()=>applyEdit(sampleVisualPage,{facets:['visuals']},{summary:'Bad unset shape',operations:[{op:'set',id:'layer-0',unset:'motion'}]}),e=>e?.status===400);
 assert.throws(()=>validateEditPlan({summary:'Cycle',tasks:[{page:1,facets:['visuals'],instruction:'Edit',dependsOn:[2]},{page:2,facets:['visuals'],instruction:'Edit',dependsOn:[1]}]},2),/cycle/);
+assert.equal(validateEditPlan({summary:'Already done.',unchanged:true,tasks:[]},2).unchanged,true);
 const voiced=applyEdit(editPages[0],{facets:['voice']},{summary:'Calmer Vietnamese delivery.',voice:{vi:'calm'}}).page;
 const oldClips=await passages({...story,pages:[editPages[0]]}),newClips=await passages({...story,pages:[voiced]});
 assert.ok(newClips.filter(p=>p.language==='en').every(p=>oldClips.some(o=>o.hash===p.hash)));
 assert.ok(newClips.filter(p=>p.language==='vi').every(p=>!oldClips.some(o=>o.hash===p.hash)));
 const splitPage=applyEdit(editPages[0],{facets:['text','visuals','animation']},{summary:'Split into 3 moments.',content:{passages:{en:['Moment 1.','Moment 2.','Moment 3.'],vi:['Khoảnh khắc 1.','Khoảnh khắc 2.','Khoảnh khắc 3.']},actions:{en:['Next moment','Final moment'],vi:['Tiếp theo','Khoảnh khắc cuối']}},operations:[{op:'set',id:editPages[0].art.layers[0].id||'studio-layer-0',values:{fromBeat:0,toBeat:2}}]}).page;
 assert.equal(splitPage.passages.en.length,3);assert.equal(splitPage.actions.en.length,2);
-assert.throws(()=>applyEdit(editPages[0],{facets:['text']},{summary:'Split without animation scope.',content:{passages:{en:['Moment 1.','Moment 2.','Moment 3.'],vi:['Khoảnh khắc 1.','Khoảnh khắc 2.','Khoảnh khắc 3.']},actions:{en:['Next moment','Final moment'],vi:['Tiếp theo','Khoảnh khắc cuối']}}}),/animation scope/);
+assert.throws(()=>applyEdit(editPages[0],{facets:['text']},{summary:'Split without art scope.',content:{passages:{en:['Moment 1.','Moment 2.','Moment 3.'],vi:['Khoảnh khắc 1.','Khoảnh khắc 2.','Khoảnh khắc 3.']},actions:{en:['Next moment','Final moment'],vi:['Tiếp theo','Khoảnh khắc cuối']}}}),/visual\/animation scope/);
 // Ambiguous comments stop at a durable question without changing the version.
 const questionDraft=(await api('drafts/'+editDraft.id)).data;let questionCalls=0;
 globalThis.fetch=async()=>{questionCalls++;return modelAnswer({summary:'Need a narrator choice.',question:'Only Sarah is configured. Would you like calmer delivery from her?',tasks:[]});};
@@ -440,7 +439,7 @@ globalThis.fetch=async(url,options)=>{
  const raw=messages[1].content,ctx=JSON.parse(Array.isArray(raw)?raw[0].text:raw),p=ctx.task.page;selfHealCalls.push(p);
  if(p===1)return modelAnswer({summary:'Updated page 1 background.',background:'#f4ead2'});
  p2Attempts++;seenPrevError=ctx.previousError||null;
- if(p2Attempts<=2)return modelAnswer({summary:'Bad timing tweak',operations:[{op:'set',id:ctx.page.art.layers[0].id,values:{motion:[{t:0,x:5},{t:1,x:9}]}}]});
+ if(p2Attempts<=2)return modelAnswer({summary:'Bad unsupported property',operations:[{op:'set',id:ctx.page.art.layers[0].id,values:{opacity:0.5}}]});
  return modelAnswer({summary:'Fixed page 2 placement only.',operations:[{op:'set',id:ctx.page.art.layers[0].id,values:{pivotX:42}}]});
 };
 try{
@@ -448,14 +447,14 @@ try{
  await api(`drafts/${editDraft.id}/jobs`,'POST',jobReq);
  let lease=(await worker('claim')).data;await worker('advance',lease);
  const need=await worker('advance',lease);const failed=(await worker('advance',{...lease,frames:await renderPrototypeFrames(need.data.story)})).data;
- assert.equal(failed.status,'failed');assert.ok(failed.error.includes('motion'));assert.deepEqual(failed.state.completedPages,[1]);
- assert.ok(seenPrevError?.includes('motion'),'In-job self-correction missed previousError');
+ assert.equal(failed.status,'failed');assert.ok(failed.error.includes('opacity'));assert.deepEqual(failed.state.completedPages,[1]);
+ assert.ok(seenPrevError?.includes('opacity'),'In-job self-correction missed previousError');
  const [r1,r2]=await Promise.all([api(`drafts/${editDraft.id}/retry-edit`,'POST',{jobId:jobReq.requestId}),api(`drafts/${editDraft.id}/retry-edit`,'POST',{jobId:jobReq.requestId})]);
  assert.equal(r1.status,202);assert.equal(r2.status,202);
  lease=(await worker('claim')).data;const need2=await worker('advance',lease);assert.equal(need2.data.story.pages.length,1);
  let done=(await worker('advance',{...lease,frames:await renderPrototypeFrames(need2.data.story)})).data;
  while(done.status==='running')done=(await worker('advance',lease)).data;
- assert.equal(done.status,'complete');assert.ok(seenPrevError?.includes('motion'),'Manual Retry missed persisted previousError');
+ assert.equal(done.status,'complete');assert.ok(seenPrevError?.includes('opacity'),'Manual Retry missed persisted previousError');
  assert.deepEqual(selfHealCalls,[1,2,2,2],'Page 1 was needlessly regenerated or self-correction count exceeded 2');
  console.log('PASS: validation feedback self-correction, persisted previousError across manual retry, and concurrent retry-edit idempotency.');
 }finally{globalThis.fetch=realFetch;}
@@ -513,6 +512,7 @@ globalThis.fetch=async(url,options)=>{
  const p=ctx.task.page;sTasks.push(p);if(p===4&&failStory)return new Response('Unavailable',{status:503});
  if(p===3){assert.ok(ctx.dependencies[0].script.en[0].includes('escapes'));return modelAnswer({summary:'The eldest remains present.',scene:scene('Two brothers together.')});}
  const script=structuredClone(originalScripts[p-1]);script.en[0]=p===2?'The eldest escapes to his brother.':'Both brothers escape to the brick house.';script.vi[0]=p===2?'Anh cả chạy sang nhà em.':'Hai anh chạy sang nhà gạch.';
+ if(p===2){script.en.push('The door clicks shut behind them.');script.vi.push('Cánh cửa khép lại sau lưng họ.');}
  return modelAnswer({summary:'The pigs escape safely.',script,scene:scene('Safe with their brother.')});
 };
 try{

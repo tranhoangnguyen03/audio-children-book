@@ -33,11 +33,11 @@ export function validateStory(s:any){
     for(const lang of ['en','vi']){p.passages[lang].forEach((v:any)=>text(v,'Passage',2000));insist(Array.isArray(p.actions?.[lang])&&p.actions[lang].length===n-1,'Provide one action label for each reveal.');p.actions[lang].forEach((v:any)=>text(v,'Action',100));}
     if(p.hotspot!=null)insist(Array.isArray(p.hotspot)&&p.hotspot.length===4&&p.hotspot.every((v:any)=>Number.isFinite(v)&&v>=0&&v<=100),'Hotspots use four percentages.');
     if(s.renderer==='paper-layers'){
-      insist(/^#[0-9a-f]{6}$/i.test(p.art?.background),'Each page needs a background hex colour.');
+      insist(/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(p.art?.background),'Each page needs a background hex colour.');
       insist(Array.isArray(p.art?.layers)&&p.art.layers.length>=1&&p.art.layers.length<=100,'Each page needs 1–100 paper layers.');
       for(const layer of p.art.layers){
         insist(Array.isArray(layer.paths)&&layer.paths.length>=1&&layer.paths.length<=40,'Each layer needs 1–40 paths.');
-        for(const path of layer.paths){text(path.d,'Path',8000);insist(/^[MmZzLlHhVvCcSsQqTtAa0-9.,eE+\s-]+$/.test(path.d),'Use SVG path commands and numbers only.');insist(/^#[0-9a-f]{6}$/i.test(path.fill),'Path fill must be a hex colour.');}
+        for(const path of layer.paths){text(path.d,'Path',8000);insist(/^[MmZzLlHhVvCcSsQqTtAa0-9.,eE+\s-]+$/.test(path.d),'Use SVG path commands and numbers only.');insist(/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(path.fill),'Path fill must be a hex colour.');}
         for(const key of ['x','y','pivotX','pivotY','delay','sway','fromBeat','toBeat'])if(layer[key]!=null)insist(Number.isFinite(layer[key]),`Layer ${key} must be a number.`);
         if(layer.poseGroup!=null)insist(typeof layer.poseGroup==='string'&&/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(layer.poseGroup),'Layer poseGroup must use 1–64 letters, digits, hyphens or underscores.');
         for(const key of ['fromTime','toTime'])if(layer[key]!=null)insist(Number.isFinite(layer[key])&&layer[key]>=0&&layer[key]<=30,'Pose times must be within 0–30 seconds.');
