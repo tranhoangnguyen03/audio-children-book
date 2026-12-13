@@ -57,7 +57,7 @@ export function markLoggingOut(active) {
 export function isExplicitSignOut(sessionLoggedOutAt = 0) {
   const at = Number(readPreference('loggedOutAt', 0)) || 0;
   const inflight = Number(readPreference('loggingOut', 0)) || 0;
-  return at > sessionLoggedOutAt || (inflight > 0 && Date.now() - inflight < 15000);
+  return readPreference('signedOutClean', false) === true || at > sessionLoggedOutAt || (inflight > 0 && Date.now() - inflight < 15000);
 }
 
 export async function ensureAccountScope(userId) {
