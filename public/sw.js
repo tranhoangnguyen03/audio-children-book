@@ -141,7 +141,10 @@ self.addEventListener('fetch', event => {
     event.respondWith(
       matchOwnerAsset(url.pathname).then(cached => {
         if (cached) return serveRangeOrFull(cached, request.headers.get('Range'));
-        return fetch(request);
+        return fetch(request).then(res => {
+          if (res.status === 401 && url.pathname.startsWith('/api/audio/')) void clearPrivateCaches();
+          return res;
+        });
       })
     );
     return;

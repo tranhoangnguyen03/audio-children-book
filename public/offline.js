@@ -129,6 +129,12 @@ function withStoryLock(storyId, fn) {
   return fn();
 }
 
+async function handleUnauthorized() {
+  if (!isExplicitSignOut()) await clearOfflineData(true);
+  location.href = '/login';
+  throw new Error('Authentication required.');
+}
+
 export async function cacheFavoriteStory(entry, onProgress = () => {}) {
   if (!('caches' in window)) return null;
   const ownerId = activeOwner || readPreference('owner', null) || 'admin';
@@ -149,6 +155,7 @@ export async function cacheFavoriteStory(entry, onProgress = () => {}) {
 
     const packagePath = new URL(entry.package, location.origin).pathname;
     const storyRes = await fetch(packagePath, { credentials: 'same-origin', signal: controller.signal });
+    if (storyRes.status === 401) await handleUnauthorized();
     if (!storyRes.ok) throw new Error('Could not download story package.');
     const story = await storyRes.clone().json();
     if (isStale()) return null;
@@ -190,6 +197,7 @@ export async function cacheFavoriteStory(entry, onProgress = () => {}) {
       await Promise.all(
         chunk.map(async path => {
           const res = await fetch(path, { credentials: 'same-origin', signal: controller.signal });
+          if (res.status === 401) await handleUnauthorized();
           if (!res.ok) throw new Error('Audio clip download failed.');
           if (isStale()) return;
           await tmpCache.put(path, res);
@@ -293,6 +301,7 @@ export async function clearOfflineData(clearUserPrefs = false) {
       if (!key) continue;
       if (
         key.startsWith('paperbooks:offline:') ||
+        key.startsWith('studio-edit-pending:') ||
         key === 'paperbooks:loggingOut' ||
         (clearUserPrefs && (key.startsWith('paperbooks:favorite:') || key.startsWith('paperbooks:progress:') || key === 'paperbooks:owner' || key === 'paperbooks:signedOutClean'))
       ) {

@@ -93,7 +93,18 @@ function warmNextPassage() {
   warmedClips.set(url, clip);
   // Fetch the next recording while the child reads. A blob avoids another
   // authenticated media request when it is time to play, including on iOS.
-  fetch(url).then(response => {
+  fetch(url).then(async response => {
+    if (response.status === 401 && !isShare) {
+      signedOut = true;
+      skipProgressSave = true;
+      stopReading();
+      cancelAnimationFrame(frame);
+      $('leaf').hidden = true;
+      $('words').textContent = '';
+      if (!isExplicitSignOut(sessionLoggedOutAt)) await clearOfflineData(true);
+      location.href = '/login';
+      throw new Error('Authentication required');
+    }
     if (!response.ok) throw new Error('Recording unavailable');
     return response.blob();
   }).then(blob => { clip.src = URL.createObjectURL(blob); })
@@ -126,6 +137,7 @@ function playPassage() {
     if (request !== audioSequence) return;
     stopReading();
     updateAudioControls(text.failed);
+    if (!isShare && !signedOut) void recheckReaderIdentity();
   }
   audio.onerror = failed;
   updateAudioControls(text.loading);
