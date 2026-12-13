@@ -70,35 +70,15 @@ export async function draftReadiness(env:any,draftId:string){
  }
  return result;
 }
-const pause=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 export async function narrate(env:any,input:any){
- const v=await getVersion(env,input.versionId);insist(['building','changes_requested'].includes(v.status),'Narration is already finalized for this version.',409);insist(env.GENVOICE_API_KEY,'Narration is not configured.',503);
+ const v=await getVersion(env,input.versionId);insist(['building','changes_requested'].includes(v.status),'Narration is already finalized for this version.',409);insist(env.ELEVENLABS_API_KEY,'Narration is not configured.',503);
  const state=await audioStatus(env,v);const count=Math.min(2,Math.max(1,input.count||2));
- const base=String(env.GENVOICE_API_BASE||'https://api.genvoice.pro').replace(/\/+$/,'');
- const pollMs=Math.max(1,Number(env.GENVOICE_POLL_MS||1500));
  // One request per unique uncached passage, even when it appears on several pages.
  const missing=[...new Map(state.missing.filter(part=>!input.hashes||input.hashes.includes(part.hash)).map(part=>[part.hash,part])).values()].slice(0,count);
  const results=await Promise.allSettled(missing.map(async part=>{
   const voice=voiceFor(v.story.narration,part.language);
-  const submit=await fetch(`${base}/v1/text-to-speech/${encodeURIComponent(voice.voiceId)}`,{method:'POST',headers:{'xi-api-key':env.GENVOICE_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({text:({warm:'[warmly] ',calm:'[calmly] ',cheerful:'[cheerfully] '}[part.delivery as string]||'[warmly] ')+part.text,model_id:voice.model,provider:voice.provider||'elevenlabs',language_code:part.language})});
-  if(!submit.ok)throw new Problem(502,`Narration provider returned ${submit.status}. Completed recordings are saved; retry after resolving the provider error.`);
-  const submitted:any=await submit.json().catch(()=>null);
-  const taskId=submitted?.id;
-  if(!taskId)throw new Problem(502,'Narration provider did not return a job ID. Retry when the service recovers.');
-  let audioUrl='';
-  if(submitted?.status==='completed')audioUrl=submitted?.result?.audio_url||submitted?.audio_url||'';
-  const deadline=Date.now()+120000;
-  while(!audioUrl){
-   if(Date.now()>=deadline)throw new Problem(502,'Narration provider timed out. Completed recordings are saved; retry to continue.');
-   await pause(pollMs);
-   const poll=await fetch(`${base}/v1/history/${encodeURIComponent(taskId)}`,{headers:{'xi-api-key':env.GENVOICE_API_KEY}});
-   if(!poll.ok)throw new Problem(502,`Narration provider returned ${poll.status}. Completed recordings are saved; retry after resolving the provider error.`);
-   const task:any=await poll.json().catch(()=>null);
-   if(task?.status==='failed')throw new Problem(502,'Narration provider failed to generate audio. Completed recordings are saved; retry after resolving the provider error.');
-   if(task?.status==='completed')audioUrl=task?.result?.audio_url||task?.audio_url||'';
-  }
-  const response=await fetch(audioUrl);
-  if(!response.ok)throw new Problem(502,`Narration audio download returned ${response.status}. Completed recordings are saved; retry after resolving the provider error.`);
+  const response=await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice.voiceId)}?output_format=mp3_44100_128`,{method:'POST',headers:{'xi-api-key':env.ELEVENLABS_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({text:({warm:'[warmly] ',calm:'[calmly] ',cheerful:'[cheerfully] '}[part.delivery as string]||'[warmly] ')+part.text,model_id:voice.model,language_code:part.language})});
+  if(!response.ok)throw new Problem(502,`Narration provider returned ${response.status}. Completed recordings are saved; retry after resolving the provider error.`);
   const bytes=await response.arrayBuffer();await env.BUCKET.put('audio/'+part.hash+'.mp3',bytes,{httpMetadata:{contentType:'audio/mpeg'}});
   await env.DB.prepare('INSERT OR IGNORE INTO narration (hash,created_at) VALUES (?,?)').bind(part.hash,now()).run();
   await recordUsage(env,{userId:env.usageUserId||currentUser(env).id,draftId:v.draft_id,jobId:env.usageJobId||null,kind:'tts',model:voice.model,outputChars:part.text.length,units:1});

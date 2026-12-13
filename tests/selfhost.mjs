@@ -15,7 +15,7 @@ const temp=mkdtempSync(join(tmpdir(),'papercraft-selfhost-')),data=join(temp,'da
 const probe=createServer().listen(0,'127.0.0.1');await once(probe,'listening');const port=probe.address().port;await new Promise(r=>probe.close(r));
 const origin='http://127.0.0.1:'+port,password='fixture-password-not-a-secret',key='fixture-worker-key-not-a-secret';
 const auth='Bearer '+password;
-const env={...process.env,STUDIO_DATA_DIR:data,STUDIO_PASSWORD:password,STUDIO_WORKER_KEY:key,STUDIO_ORIGIN:origin+',https://studio-alt.example',STUDIO_SITE_URL:origin,STUDIO_SITE_TOKEN:'',PORT:String(port),HOST:'127.0.0.1',STUDIO_API_BASE:'https://fixture.invalid/v1',STUDIO_API_KEY:'fixture-only',STUDIO_MODEL:'fixture',GENVOICE_API_KEY:'',FIXTURE_CALLS:join(temp,'calls')};
+const env={...process.env,STUDIO_DATA_DIR:data,STUDIO_PASSWORD:password,STUDIO_WORKER_KEY:key,STUDIO_ORIGIN:origin+',https://studio-alt.example',STUDIO_SITE_URL:origin,STUDIO_SITE_TOKEN:'',PORT:String(port),HOST:'127.0.0.1',STUDIO_API_BASE:'https://fixture.invalid/v1',STUDIO_API_KEY:'fixture-only',STUDIO_MODEL:'fixture',ELEVENLABS_API_KEY:'',FIXTURE_CALLS:join(temp,'calls')};
 let server,worker,logs='';
 const launch=(args,extra={})=>{const child=spawn(process.execPath,args,{cwd:root,env:{...env,...extra},stdio:['ignore','pipe','pipe']});child.stdout.on('data',b=>logs+=b);child.stderr.on('data',b=>logs+=b);return child;};
 async function stop(child){if(!child||child.exitCode!==null)return;const exited=once(child,'exit');child.kill('SIGTERM');await exited;}
