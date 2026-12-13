@@ -22,10 +22,13 @@ const previewId = params.get('preview');
 const shareToken = params.get('share');
 const isShare = Boolean(shareToken && !previewId);
 let activeUserId = null;
+let signedOut = false;
+let skipProgressSave = false;
+let sessionLoggedOutAt = readPreference('loggedOutAt', 0);
 if (!isShare && !previewId) registerPWA();
 
 function saveProgress() {
-  if (previewId) return;
+  if (previewId || skipProgressSave || signedOut) return;
   writePreference('progress:' + story.id, {
     version: story.version, page, beat, language, completed, updatedAt: Date.now()
   });
@@ -254,6 +257,68 @@ function draw(time) {
   frame = requestAnimationFrame(draw);
 }
 
+async function recheckReaderIdentity() {
+  if (isShare) return true;
+  if (signedOut) return false;
+  if (readPreference('loggedOutAt', 0) > sessionLoggedOutAt) {
+    signedOut = true;
+    skipProgressSave = true;
+    stopReading();
+    cancelAnimationFrame(frame);
+    $('leaf').hidden = true;
+    $('words').textContent = '';
+    location.href = '/login';
+    return false;
+  }
+  const check = await fetch('/api/me')
+    .then(async r => r.status === 401 ? { expired: true, user: null } : { expired: false, user: r.ok ? await r.json().catch(() => null) : null })
+    .catch(() => null);
+  if (check?.expired) {
+    signedOut = true;
+    skipProgressSave = true;
+    stopReading();
+    cancelAnimationFrame(frame);
+    $('leaf').hidden = true;
+    $('words').textContent = '';
+    await clearOfflineData(true);
+    location.href = '/login';
+    return false;
+  }
+  if (check?.user?.id && (!activeUserId || check.user.id !== activeUserId)) {
+    signedOut = true;
+    skipProgressSave = true;
+    stopReading();
+    cancelAnimationFrame(frame);
+    $('leaf').hidden = true;
+    $('words').textContent = '';
+    await ensureAccountScope(check.user.id);
+    location.reload();
+    return false;
+  }
+  $('leaf').hidden = false;
+  return true;
+}
+
+window.addEventListener('storage', event => {
+  if (isShare) return;
+  if (event.key === 'paperbooks:loggedOutAt') {
+    signedOut = true;
+    skipProgressSave = true;
+    stopReading();
+    cancelAnimationFrame(frame);
+    $('leaf').hidden = true;
+    $('words').textContent = '';
+    location.href = '/login';
+    return;
+  }
+  if (event.key === 'paperbooks:owner') {
+    stopReading();
+    cancelAnimationFrame(frame);
+    $('leaf').hidden = true;
+    void recheckReaderIdentity();
+  }
+});
+
 try {
   let loaded;
   if (!isShare) {
@@ -261,12 +326,23 @@ try {
       .then(async r => r.status === 401 ? { expired: true, user: null } : { expired: false, user: r.ok ? await r.json().catch(() => null) : null })
       .catch(() => ({ expired: false, user: null }));
     if (meState.expired) {
+      signedOut = true;
+      skipProgressSave = true;
       await clearOfflineData(true);
       location.href = '/login';
       throw new Error('Authentication required');
     }
     activeUserId = meState.user?.id || null;
-    if (activeUserId) await ensureAccountScope(activeUserId);
+    if (activeUserId && !signedOut) {
+      await ensureAccountScope(activeUserId);
+      sessionLoggedOutAt = readPreference('loggedOutAt', 0);
+    }
+    if (!signedOut && readPreference('loggedOutAt', 0) > sessionLoggedOutAt) {
+      signedOut = true;
+      skipProgressSave = true;
+      location.href = '/login';
+      throw new Error('Authentication required');
+    }
   }
   if (previewId) {
     loaded = await loadPreview(previewId);
@@ -369,67 +445,35 @@ try {
       if (!$('listen').disabled) { e.preventDefault(); $('listen').click(); }
     }
   });
-  async function recheckReaderIdentity() {
-    if (isShare) return true;
-    const check = await fetch('/api/me')
-      .then(async r => r.status === 401 ? { expired: true, user: null } : { expired: false, user: r.ok ? await r.json().catch(() => null) : null })
-      .catch(() => null);
-    if (check?.expired) {
-      stopReading();
-      cancelAnimationFrame(frame);
-      $('leaf').hidden = true;
-      $('words').textContent = '';
-      await clearOfflineData(true);
-      location.href = '/login';
-      return false;
-    }
-    if (check?.user?.id && activeUserId && check.user.id !== activeUserId) {
-      stopReading();
-      cancelAnimationFrame(frame);
-      $('leaf').hidden = true;
-      $('words').textContent = '';
-      await ensureAccountScope(check.user.id);
-      location.reload();
-      return false;
-    }
-    $('leaf').hidden = false;
-    return true;
-  }
-  window.addEventListener('storage', event => {
-    if (isShare) return;
-    if (event.key === 'paperbooks:loggedOutAt') {
-      stopReading();
-      cancelAnimationFrame(frame);
-      $('leaf').hidden = true;
-      $('words').textContent = '';
-      location.href = '/login';
-      return;
-    }
-    if (event.key === 'paperbooks:owner') {
-      stopReading();
-      cancelAnimationFrame(frame);
-      $('leaf').hidden = true;
-      void recheckReaderIdentity();
-    }
-  });
   window.addEventListener('pageshow', event => {
     if (event.persisted) {
       void recheckReaderIdentity().then(ok => {
-        if (ok) {
+        if (ok && !signedOut) {
           cancelAnimationFrame(frame);
           frame = requestAnimationFrame(draw);
         }
       });
     }
   });
-  setBusy(false);
-  renderText();
-  saveProgress();
-  frame = requestAnimationFrame(draw);
+  if (signedOut) {
+    stopReading();
+    cancelAnimationFrame(frame);
+    $('leaf').hidden = true;
+    $('words').textContent = '';
+  } else {
+    setBusy(false);
+    renderText();
+    saveProgress();
+    frame = requestAnimationFrame(draw);
+  }
 } catch {
-  $('voice-status').textContent = ui[language].loadError;
-  $('shelf-link').textContent = ui[language].library;
-  $('listen').disabled = true;
-  $('next').disabled = true;
-  $('leaf').hidden = true;
+  if (signedOut) {
+    $('leaf').hidden = true;
+  } else {
+    $('voice-status').textContent = ui[language].loadError;
+    $('shelf-link').textContent = ui[language].library;
+    $('listen').disabled = true;
+    $('next').disabled = true;
+    $('leaf').hidden = true;
+  }
 }

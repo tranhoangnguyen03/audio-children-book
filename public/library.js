@@ -7,16 +7,50 @@ const $ = id => document.getElementById(id);
 let language = preferredLanguage();
 let favoritesOnly = false;
 const downloadState = new Map();
-const meState = await fetch('/api/me')
+let signedOut = false;
+let sessionLoggedOutAt = readPreference('loggedOutAt', 0);
+let meState = { expired: false, user: null };
+let me = null;
+let catalog = null;
+let ready = false;
+window.addEventListener('storage', event => {
+  if (event.key === 'paperbooks:loggedOutAt') {
+    signedOut = true;
+    $('books').replaceChildren();
+    location.href = '/login';
+    return;
+  }
+  if (event.key === 'paperbooks:owner') {
+    $('books').replaceChildren();
+    if (!ready) {
+      signedOut = true;
+      location.reload();
+      return;
+    }
+    void refreshIdentityOnReturn();
+    return;
+  }
+  if (!signedOut && ready) render();
+});
+meState = await fetch('/api/me')
   .then(async r => r.status === 401 ? { expired: true, user: null } : { expired: false, user: r.ok ? await r.json().catch(() => null) : null })
   .catch(() => ({ expired: false, user: null }));
 if (meState.expired) {
+  signedOut = true;
   await clearOfflineData(true);
   location.href = '/login';
 }
-const me = meState.user;
-if (me?.id) await ensureAccountScope(me.id);
-const catalog = meState.expired ? null : await loadCatalog().catch(() => null);
+me = meState.user;
+if (me?.id && !signedOut) {
+  await ensureAccountScope(me.id);
+  sessionLoggedOutAt = readPreference('loggedOutAt', 0);
+}
+catalog = meState.expired || signedOut ? null : await loadCatalog().catch(() => null);
+if (!signedOut && readPreference('loggedOutAt', 0) > sessionLoggedOutAt) {
+  signedOut = true;
+  location.href = '/login';
+}
+ready = true;
 const coverCanvases = new Map();
 const sceneModules = new Map();
 
@@ -54,6 +88,7 @@ function coverCanvas(entry) {
 }
 
 function render() {
+  if (signedOut) return;
   const text = ui[language];
   document.documentElement.lang = language;
   document.title = text.shelf;
@@ -227,6 +262,8 @@ $('logout-btn').onclick = async () => {
   try {
     const res = await fetch('/logout', { method: 'POST', headers: { Accept: 'application/json' } });
     if (!res.ok) throw new Error();
+    signedOut = true;
+    $('books').replaceChildren();
     await clearOfflineData(false);
     location.href = '/login';
   } catch {
@@ -237,17 +274,25 @@ $('logout-btn').onclick = async () => {
 window.addEventListener('online', render);
 window.addEventListener('offline', render);
 async function refreshIdentityOnReturn() {
-  if (meState.expired) return;
+  if (signedOut || meState.expired) return;
+  if (readPreference('loggedOutAt', 0) > sessionLoggedOutAt) {
+    signedOut = true;
+    $('books').replaceChildren();
+    location.href = '/login';
+    return;
+  }
   const check = await fetch('/api/me')
     .then(async r => r.status === 401 ? { expired: true, user: null } : { expired: false, user: r.ok ? await r.json().catch(() => null) : null })
     .catch(() => null);
   if (check?.expired) {
+    signedOut = true;
     $('books').replaceChildren();
     await clearOfflineData(true);
     location.href = '/login';
     return;
   }
   if (check?.user?.id && me?.id && check.user.id !== me.id) {
+    signedOut = true;
     $('books').replaceChildren();
     await ensureAccountScope(check.user.id);
     location.reload();
@@ -259,22 +304,10 @@ window.addEventListener('pageshow', event => {
   if (event.persisted) void refreshIdentityOnReturn();
   else render();
 });
-window.addEventListener('storage', event => {
-  if (event.key === 'paperbooks:loggedOutAt') {
-    $('books').replaceChildren();
-    location.href = '/login';
-    return;
-  }
-  if (event.key === 'paperbooks:owner') {
-    $('books').replaceChildren();
-    void refreshIdentityOnReturn();
-    return;
-  }
-  render();
-});
-if (!meState.expired) {
+if (!meState.expired && !signedOut) {
   render();
   void syncFavoriteCaches(catalog, (id, state) => {
+    if (signedOut) return;
     if (state.status === 'ready' || state.status === 'cancelled') downloadState.delete(id);
     else downloadState.set(id, state);
     render();
