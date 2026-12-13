@@ -191,12 +191,13 @@ try{
  while(readiness.ready<readiness.total){const result=await api(`drafts/${audioDraft.id}/narrate`,'POST',{versionId:audioVersion.versionId});assert.equal(result.status,200);readiness=result.data;}
  assert.equal(storedAudio.size,uniqueAudio.size);
  assert.equal([...audioCalls.values()].reduce((a,b)=>a+b,0),uniqueAudio.size+1,'Duplicate passages or cached clips were regenerated');
- assert.ok(audioVoices.some(v=>v.lang==='en'&&v.voiceId==='cgSgspJ2msm6clMCkdW9'&&v.modelId==='eleven_v4_turbo'));
- assert.ok(audioVoices.some(v=>v.lang==='vi'&&v.voiceId==='vYnMuinClqfOOpN98jlU'&&v.modelId==='eleven_v4_turbo'));
- const sarahStory={...structuredClone(story),narration:{gender:'female',provider:'ElevenLabs',model:'eleven_v4',voice:'Sarah',voiceId:'EXAVITQu4vr4xnSDxMaL'}};
- const validatedSarah=validateStory(sarahStory);
- assert.equal(validatedSarah.narration.voiceId,'EXAVITQu4vr4xnSDxMaL');
- assert.deepEqual(await passages(validatedSarah),await passages(sarahStory),'Legacy Sarah narration hashes changed across validateStory');
+ assert.ok(audioVoices.some(v=>v.lang==='en'&&v.voiceId==='EXAVITQu4vr4xnSDxMaL'&&v.modelId==='eleven_v4'));
+ assert.ok(audioVoices.some(v=>v.lang==='vi'&&v.voiceId==='EXAVITQu4vr4xnSDxMaL'&&v.modelId==='eleven_v4'));
+ const turboStory={...structuredClone(story),narration:{gender:'female',provider:'ElevenLabs',model:'eleven_v4_turbo',voice:'Jessica / Miu',voiceId:'cgSgspJ2msm6clMCkdW9',voices:{en:{voice:'Jessica',voiceId:'cgSgspJ2msm6clMCkdW9',model:'eleven_v4_turbo'},vi:{voice:'Miu',voiceId:'vYnMuinClqfOOpN98jlU',model:'eleven_v4_turbo'}}}};
+ const validatedNext=validateStory(turboStory);
+ assert.equal(validatedNext.narration.voiceId,'EXAVITQu4vr4xnSDxMaL');
+ assert.equal(validatedNext.narration.model,'eleven_v4');
+ assert.notDeepEqual(await passages(validatedNext),await passages(turboStory),'Existing turbo version kept its stored narration hashes while new versions revert to Sarah v4');
  const before=[...audioCalls.values()].reduce((a,b)=>a+b,0);
  await api(`drafts/${audioDraft.id}/narrate`,'POST',{versionId:audioVersion.versionId});
  assert.equal([...audioCalls.values()].reduce((a,b)=>a+b,0),before,'A fully cached narration made a provider call');
