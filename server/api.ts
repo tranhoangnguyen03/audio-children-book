@@ -3,6 +3,7 @@ import {generateCheckpoint,inspectFrames} from './runtime';
 import {modelReady} from './model';
 import initialCatalog from '../public/catalog.json';
 import {Problem,insist} from './story';
+import {assessStory,reviewAdvisories} from './quality';
 import {studioAction} from './studio';
 import {adminOverview,createInvite,createPasswordReset,revokeInvite,toggleUserDisabled} from './auth';
 import {rows,one,currentUser,userOwnsAudio,getDraft,getVersion,createDraft,saveBrief,addFeedback,approve,unpublish,enableShare,revokeShare,getSharedStory,sharedAudioAllowed,storyPackage,audioStatus,draftReadiness,narrate} from './store';
@@ -59,7 +60,7 @@ export async function handleAPI(request:Request,env:any){
    return json({...initialCatalog,stories:[...initialCatalog.stories,...published.map((d:any)=>{const s=JSON.parse(d.story);return {id:d.id,status:'published',version:d.version_id,title:s.title,description:s.description,pageCount:s.pages.length,languages:['en','vi'],package:`/api/stories/${d.id}`,cover:{renderer:s.renderer,scene:s.renderer==='little-red'?'/stories/little-red/scene.js':'/paper-layers.js',page:s.pages[0]?{art:s.pages[0].art}:null}};})]},200,{'X-Papercraft-User':userId});
   }
   if(path[0]==='stories'&&path[1]){const d=await one(env,'SELECT published_version FROM drafts WHERE id=? AND user_id=?',path[1],currentUser(env).id);insist(d?.published_version,'Approved story not found.',404);return json(await storyPackage(env,await getVersion(env,d.published_version)));}
-  if(path[0]==='versions'&&path[1]){const v=await getVersion(env,path[1]);if(path[2]==='readiness'){const a=await audioStatus(env,v);return json({ready:a.ready,total:a.total,pageCount:v.story.pages.length});}return json(path[2]==='story'?await storyPackage(env,v):{...v,audio:await audioStatus(env,v)});}
+  if(path[0]==='versions'&&path[1]){const v=await getVersion(env,path[1]);if(path[2]==='readiness'){const a=await audioStatus(env,v);return json({ready:a.ready,total:a.total,pageCount:v.story.pages.length});}if(path[2]==='story')return json(await storyPackage(env,v));const qualityAdvisories=reviewAdvisories(await assessStory(v.story,{versionId:v.id}),undefined,2);return json({...v,audio:await audioStatus(env,v),...(qualityAdvisories.length?{qualityAdvisories}:{})});}
   if(path[0]==='audio'&&path[1]&&['GET','HEAD'].includes(request.method)){
    insist(/^[0-9a-f]{64}\.mp3$/.test(path[1])&&await userOwnsAudio(env,currentUser(env).id,path[1].slice(0,-4)),'Recording not found.',404);
    return await serveAudio(env,request,path[1],false);

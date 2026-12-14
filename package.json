@@ -19,7 +19,8 @@
     "backup": "node --env-file=.env selfhost/r2-backup.mjs backup",
     "selfhost:backup": "node --env-file=.env selfhost/r2-backup.mjs backup",
     "admin": "node --env-file=.env selfhost/admin.mjs",
-    "test": "node tests/batches.mjs && node tests/paper-layers.mjs && node tests/workflow.mjs && node tests/rd-integrated.mjs",
+    "quality": "node runner/quality.mjs",
+    "test": "node tests/batches.mjs && node tests/paper-layers.mjs && node tests/workflow.mjs && node tests/rd-integrated.mjs && node tests/quality.mjs",
     "test:selfhost": "node tests/selfhost.mjs && node tests/multi-tenant.mjs && node tests/backup.mjs"
   },
   "devDependencies": {

@@ -3,6 +3,7 @@ import {insist,text,Problem,validateStory} from './story';
 import {getDraft,getVersion,saveBrief,saveVersion} from './store';
 import {modelJSON,modelReady,ModelError} from './model';
 import {systemPrompt,stageFormats,paperFormat,batchRevisionFormat} from './runtime-prompts';
+import {assessStory,scopedKnownIssues} from './quality';
 const active=(b:any)=>b.runtime?.status==='running'&&Date.now()-Date.parse(b.runtime.updatedAt||b.runtime.startedAt)<330000;
 export function scriptsFor(d:any,v:any){const own=d.brief.studio?.scriptPages;if(own&&Object.keys(own).length)return Object.keys(own).sort((a,b)=>Number(a)-Number(b)).map(k=>own[k]);if(v)return v.story.pages.map((p:any)=>({title:p.title.vi,vi:p.passages.vi,en:p.passages.en}));return (d.brief.scriptStoryboard?.pages||[]).map((p:any)=>({title:p.title,vi:[p.vi],en:[p.en]}));}
 
@@ -63,6 +64,8 @@ export async function generateCheckpoint(env:any,input:any){
     const pageProgress=Array.from({length:count},(_,offset)=>({page:page+offset+1,status:job.partial.pages[String(page+offset)]?'saved':'drawing',receivedChars:0,elapsedMs:0}));
     const reportPages=(label?:string)=>progress({label:label||live.label,total:count,unit:null,pages:pageProgress.map(p=>({...p})),savedUnits:Object.keys(job.partial.pages).length,receivedChars:pageProgress.reduce((n,p)=>n+p.receivedChars,0)});
     reportPages((reviseArt?'Revising':'Illustrating')+' pages '+(page+1)+(count>1?'–'+(page+count)+' in parallel':''));await persist();
+    const existingBatchPages=v?.story?.pages?.length?Array.from({length:count},(_,i)=>page+i+1).filter(p=>p<=v.story.pages.length):[];
+    const existingBatchReport=existingBatchPages.length?await assessStory(v.story,{versionId:v.id,pages:existingBatchPages}):null;
     const results=[];
     for(let start=0;start<count;start+=2)results.push(...await Promise.allSettled(Array.from({length:Math.min(2,count-start)},async(_,slot)=>{
      const offset=start+slot;
@@ -74,7 +77,8 @@ export async function generateCheckpoint(env:any,input:any){
      const prevIndex=index-1;
      const prevSource=prevIndex>=0?(job.partial.pages[String(prevIndex)]||(!rebuild?(v?.story.pages[prevIndex]||(page>0?v?.story.pages[page-1]:null)):null)):null;
      const prevNum=prevSource?(job.partial.pages[String(prevIndex)]||(!rebuild&&v?.story.pages[prevIndex])?prevIndex+1:page):null;
-     const ctx={...context,request:{...context.request,page:index+1,count:1},previousPage:prevSource?{page:prevNum,...prevSource}:undefined,existingPages:v?.story.pages[index]?[{page:index+1,...v.story.pages[index]}]:undefined};
+     const knownIssues=existingBatchReport&&v?.story.pages[index]?scopedKnownIssues(existingBatchReport,{page:index+1}):undefined;
+     const ctx={...context,request:{...context.request,page:index+1,count:1},previousPage:prevSource?{page:prevNum,...prevSource}:undefined,existingPages:v?.story.pages[index]?[{page:index+1,...v.story.pages[index]}]:undefined,...(knownIssues?{knownIssues}:{})};
      const frames=[...(input.referenceFrames||[]),...(input.frames||[]).filter((f:any)=>f.label.startsWith('Page '+(index+1)+','))];
      const format=reviseArt?batchRevisionFormat+'\nFor THIS request revise only page '+(index+1)+'. Return pageEdits:[] if this page does not need changes.':stageFormats.batches+'\nFor THIS request return pages containing EXACTLY ONE page: page '+(index+1)+'. The parent reviews the planned batch; other pages are prepared separately.';
      const unit=await runModel(format,ctx,frames,n=>{state.receivedChars=n;state.elapsedMs=Date.now()-started;live.lastModelAt=new Date().toISOString();if(Date.now()-lastSent>1500){lastSent=Date.now();reportPages();}});text(unit.summary,'Page summary',2000);

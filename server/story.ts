@@ -211,7 +211,11 @@ export async function auditStoryCues(story:any){
     }
   }
   const stale=cues.filter(c=>c.status.en==='stale'||c.status.vi==='stale'||c.status.en==='needs_reverify'||c.status.vi==='needs_reverify');
-  return {cues,stale,allFresh:stale.length===0};
+  const unverified=cues.filter(c=>!stale.includes(c)&&(c.status.en==='unverified'||c.status.vi==='unverified'));
+  const verified=cues.filter(c=>c.status.en==='verified'&&c.status.vi==='verified');
+  const cueCount=cues.length;
+  const status=cueCount===0?'absent':stale.length>0?'stale':unverified.length>0?'unverified':'verified';
+  return {cues,stale,unverified,verified,cueCount,status,allFresh:cueCount>0&&stale.length===0&&unverified.length===0};
 }
 export function findPhraseStartTime(alignment:any,phrase:string){
   if(!alignment||!Array.isArray(alignment.characters)||!Array.isArray(alignment.character_start_times_seconds))return null;

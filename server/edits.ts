@@ -5,6 +5,7 @@ import {recordUsage} from './auth';
 import {checkQuotes,scriptsFor} from './runtime';
 import {paperFormat} from './runtime-prompts';
 import {batchPlan} from '../public/batches.js';
+import {assessStory,reviewAdvisories,scopedKnownIssues} from './quality';
 
 const facets=['text','visuals','animation','voice'];
 const placementKeys=['x','y','pivotX','pivotY','scale','rotate','flipX','poseGroup','parent','asset','variants','overrides'];
@@ -280,7 +281,13 @@ export async function advanceEdit(env:any,j:any,input:any,save:(status?:string,e
     const scriptDiffers=basePage&&sc&&(JSON.stringify(sc.en)!==JSON.stringify(basePage.passages.en)||JSON.stringify(sc.vi)!==JSON.stringify(basePage.passages.vi));
     const pageObj:any=unbuilt?{title:{en:sc.title,vi:sc.title},passages:{en:sc.en,vi:sc.vi}}:(t.facets.some((f:string)=>['visuals','animation'].includes(f))?editablePage(basePage):{title:basePage.title,passages:basePage.passages,actions:basePage.actions,narrationDelivery:basePage.narrationDelivery});
     if(!unbuilt&&scriptDiffers&&t.facets.includes('text'))pageObj.passages={en:sc.en,vi:sc.vi};
-    const context:any={task:t,page:pageObj,...(!unbuilt&&nextAssets&&t.facets.some((f:string)=>['visuals','animation'].includes(f))?{assets:Object.fromEntries(Object.entries<any>(nextAssets).map(([k,v])=>[k,{label:v.label,parts:Object.keys(v.parts||{}),variants:Object.keys(v.variants||{})}]))}:{}),...(!unbuilt&&scriptDiffers?{updatedStoryboardScript:sc,playablePassages:basePage.passages}:{}),scene:d.brief.studio?.scenePages?.[t.page-1],lockedQuotes:(d.brief.signaturePhrases?.phrases||[]).filter((q:any)=>q.page===t.page),dependencies:t.dependsOn.map((p:number)=>({pageNumber:p,result:state.outputs[p]})),frameLabels:pageFrames.map((f:any)=>f.label),...(state.pageErrors[t.page]?{previousError:state.pageErrors[t.page]}:{})};
+    let knownIssues;
+    if(!unbuilt&&basePage){
+     const mentionedLayers=(basePage.art?.layers||[]).map((l:any)=>l.id).filter((id:any)=>typeof id==='string'&&id.length>=3&&t.instruction.includes(id));
+     const pageReport=await assessStory(base.story,{versionId:base.id,pages:[t.page]});
+     knownIssues=scopedKnownIssues(pageReport,{page:t.page,facets:t.facets,...(mentionedLayers.length?{layerIds:mentionedLayers}:{})});
+    }
+    const context:any={task:t,page:pageObj,...(!unbuilt&&nextAssets&&t.facets.some((f:string)=>['visuals','animation'].includes(f))?{assets:Object.fromEntries(Object.entries<any>(nextAssets).map(([k,v])=>[k,{label:v.label,parts:Object.keys(v.parts||{}),variants:Object.keys(v.variants||{})}]))}:{}),...(!unbuilt&&scriptDiffers?{updatedStoryboardScript:sc,playablePassages:basePage.passages}:{}),...(knownIssues?{knownIssues}:{}),scene:d.brief.studio?.scenePages?.[t.page-1],lockedQuotes:(d.brief.signaturePhrases?.phrases||[]).filter((q:any)=>q.page===t.page),dependencies:t.dependsOn.map((p:number)=>({pageNumber:p,result:state.outputs[p]})),frameLabels:pageFrames.map((f:any)=>f.label),...(state.pageErrors[t.page]?{previousError:state.pageErrors[t.page]}:{})};
     const patch=await modelJSON(env,[{role:'system',content:system},{role:'user',content:pageFrames.length?[{type:'text',text:JSON.stringify(context)},...pageFrames.map((f:any)=>({type:'image_url',image_url:{url:f.image}}))]:JSON.stringify(context)}]);
     try{
      let output:any;
@@ -396,7 +403,10 @@ export async function advanceEdit(env:any,j:any,input:any,save:(status?:string,e
   ...Array.from(removeSet).map(p=>({page:p,facets:['remove'],summary:'Removed page '+p})),
   ...insertList.map((ins:any,idx:number)=>({page:ins.afterPage+1,facets:['insert'],summary:state.inserted[idx].summary}))
  ];
- brief.editResult={jobId:j.id,baseVersionId:base.id,versionId:j.id,summary:state.plan.summary,changes:editChanges};
+ const changedPages=[...changed].map(i=>i+1).filter(p=>p>=1&&p<=valid.pages.length);
+ const postReport=await assessStory(valid,{versionId:j.id,...(changedPages.length?{pages:changedPages}:{})});
+ const advisories=reviewAdvisories(postReport,changedPages.length?changedPages:undefined,2);
+ brief.editResult={jobId:j.id,baseVersionId:base.id,versionId:j.id,summary:state.plan.summary,changes:editChanges,...(advisories.length?{advisories}:{})};
  const date=new Date().toISOString(),revision=current.brief_revision+1,number=(current.versions[0]?.number||0)+1;
  const writes=await env.DB.batch([
   env.DB.prepare('INSERT INTO versions (id,draft_id,number,brief_revision,story,notes,created_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM drafts WHERE id=? AND latest_version=? AND brief_revision=?) AND EXISTS (SELECT 1 FROM studio_jobs WHERE id=? AND lease_token=? AND lease_until>?)').bind(j.id,d.id,number,revision,JSON.stringify(valid),state.plan.summary,date,d.id,base.id,current.brief_revision,j.id,j.lease_token,Date.now()),
