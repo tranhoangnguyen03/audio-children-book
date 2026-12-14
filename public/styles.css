@@ -45,6 +45,8 @@ button:disabled { cursor:default; opacity:.65; }
 .reading-tools { flex-wrap:wrap; margin-top:8px; }
 #listen { background:var(--green); color:var(--paper); }
 #listen[aria-pressed="true"] { background:var(--red); }
+#continuous { background:transparent; color:var(--green); border:1px solid var(--green); }
+#continuous[aria-pressed="true"] { background:var(--green); color:var(--paper); }
 #voice-status { font:13px/1.45 system-ui,sans-serif; color:var(--muted); min-height:1.45em; margin:8px 0 0; }
 #leaf { transform-origin:left center; backface-visibility:hidden; }
 #title { font:normal clamp(29px,7vw,40px)/1.1 Georgia,serif; letter-spacing:-.035em; margin:18px 0; }

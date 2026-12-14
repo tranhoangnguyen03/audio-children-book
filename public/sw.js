@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'papercraft-shell-v2';
+const SHELL_CACHE = 'papercraft-shell-v3';
 const DATA_CACHE = 'papercraft-catalog-v1';
 const STORY_PREFIX = 'papercraft-story-';
 const TMP_PREFIX = 'papercraft-tmp-';

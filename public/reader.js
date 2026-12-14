@@ -11,6 +11,10 @@ let page = 0;
 let beat = 0;
 let busy = false;
 let readAloud = false;
+let continuous = false;
+let continueTimer = 0;
+const CONTINUOUS_BEAT_PAUSE_MS = 1800;
+const CONTINUOUS_PAGE_PAUSE_MS = 2800;
 let audioSequence = 0;
 const clock = createSceneClock({ language });
 clock.attachAudio(audio);
@@ -56,16 +60,31 @@ function updateAudioControls(message) {
   $('listen').textContent = readAloud ? text.stop : text.readToMe;
   $('listen').setAttribute('aria-pressed', String(readAloud));
   $('listen').disabled = busy;
+  const contBtn = $('continuous');
+  if (contBtn) {
+    contBtn.textContent = continuous ? text.continuousOn : text.continuousOff;
+    contBtn.setAttribute('aria-pressed', String(continuous));
+    contBtn.disabled = busy;
+  }
   $('voice-status').textContent = message || (readAloud ? text.reading : text.ready(story.narration.voice));
   updateMediaSession();
 }
 
+function clearContinueTimer() {
+  if (continueTimer) {
+    clearTimeout(continueTimer);
+    continueTimer = 0;
+  }
+}
+
 function clearAudio() {
+  clearContinueTimer();
   audioSequence++;
   audio.onended = null;
   audio.onerror = null;
   audio.onplaying = null;
   audio.onwaiting = null;
+  audio.ontimeupdate = null;
   audio.pause();
 }
 
@@ -119,6 +138,30 @@ function stopReading() {
   updateAudioControls();
 }
 
+function scheduleContinuousAdvance(request) {
+  clearContinueTimer();
+  if (!continuous || !readAloud || request !== audioSequence || busy) return;
+  const current = story.pages[page];
+  const hasNextBeat = beat < current.passages[language].length - 1;
+  const hasNextPage = page < story.pages.length - 1;
+  const text = ui[language];
+  if (!hasNextBeat && !hasNextPage) {
+    completed = true;
+    saveProgress();
+    readAloud = false;
+    clock.setReadAloud(false);
+    updateAudioControls(text.storyComplete);
+    return;
+  }
+  const delay = hasNextBeat ? CONTINUOUS_BEAT_PAUSE_MS : CONTINUOUS_PAGE_PAUSE_MS;
+  updateAudioControls(hasNextBeat ? text.pauseBeat : text.pausePage);
+  continueTimer = setTimeout(() => {
+    continueTimer = 0;
+    if (!continuous || !readAloud || request !== audioSequence || busy) return;
+    advance();
+  }, delay);
+}
+
 function playPassage() {
   clearAudio();
   if (!readAloud) return;
@@ -128,14 +171,27 @@ function playPassage() {
   clock.replayPassage();
   preparePassage();
   audio.currentTime = 0;
+  const cutAt = continuous ? story.pages[page].promptCutSec?.[language]?.[beat] : null;
   audio.onplaying = () => {
     if (request === audioSequence) updateAudioControls();
   };
   audio.onwaiting = () => {
     if (request === audioSequence) updateAudioControls(text.loading);
   };
+  audio.ontimeupdate = Number.isFinite(cutAt) && cutAt > 0 ? () => {
+    if (request !== audioSequence || !continuous || !readAloud) return;
+    if (audio.currentTime >= cutAt) {
+      audio.ontimeupdate = null;
+      audio.onended = null;
+      audio.pause();
+      clock.setSpeechProgress({ time: cutAt, state: 'ended' });
+      scheduleContinuousAdvance(request);
+    }
+  } : null;
   audio.onended = () => {
-    if (request === audioSequence) updateAudioControls(text.waiting);
+    if (request !== audioSequence) return;
+    if (continuous) scheduleContinuousAdvance(request);
+    else updateAudioControls(text.waiting);
   };
   function failed() {
     if (request !== audioSequence) return;
@@ -404,6 +460,24 @@ try {
       playPassage();
     }
   };
+  if ($('continuous')) {
+    $('continuous').onclick = () => {
+      continuous = !continuous;
+      if (continuous) {
+        if (!readAloud && !busy) {
+          readAloud = true;
+          playPassage();
+        } else if (readAloud && audio.ended) {
+          scheduleContinuousAdvance(audioSequence);
+        } else {
+          updateAudioControls();
+        }
+      } else {
+        clearContinueTimer();
+        updateAudioControls(readAloud && audio.ended ? ui[language].waiting : undefined);
+      }
+    };
+  }
   $('next').onclick = advance;
   $('action').onclick = advance;
   $('back').onclick = () => {
@@ -500,6 +574,7 @@ try {
     $('voice-status').textContent = ui[language].loadError;
     $('shelf-link').textContent = ui[language].library;
     $('listen').disabled = true;
+    if ($('continuous')) $('continuous').disabled = true;
     $('next').disabled = true;
     $('leaf').hidden = true;
   }
