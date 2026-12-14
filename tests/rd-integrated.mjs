@@ -435,4 +435,25 @@ try {
   assert.ok(adv.story?.assets?.wolfPaw, 'Continuity refStory must include all prototypeStory.assets');
 }
 
-console.log('PASS: integrated R&D 01+02+03 (assets, joints/hinges, speech cues, ElevenLabs /with-timestamps auto-alignment, cast-wide assetTask edit, and Gen-4 batch reference-frame assets).');
+// 6. Regression: selfhost/storage.mjs openStore must accept .align.json sidecars and expose obj.text()
+{
+  const { openStore } = await import('../selfhost/storage.mjs');
+  const tmpDir = fs.mkdtempSync(path.join(root, '.tmp-align-store-'));
+  const store = openStore(tmpDir);
+  try {
+    const h = 'a'.repeat(64);
+    await store.BUCKET.put(`audio/${h}.mp3`, new Uint8Array([1, 2, 3]));
+    await store.BUCKET.put(`audio/${h}.align.json`, JSON.stringify({ characters: ['a'], character_start_times_seconds: [0.1] }));
+    const mp3 = await store.BUCKET.get(`audio/${h}.mp3`);
+    assert.equal(mp3.size, 3);
+    const alignObj = await store.BUCKET.get(`audio/${h}.align.json`);
+    assert.ok(alignObj, 'Expected .align.json object');
+    assert.deepEqual(JSON.parse(await alignObj.text()), { characters: ['a'], character_start_times_seconds: [0.1] });
+    await assert.rejects(() => store.BUCKET.put('audio/bad.txt', 'nope'), /Invalid audio key/);
+  } finally {
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+console.log('PASS: integrated R&D 01+02+03 (assets, joints/hinges, speech cues, ElevenLabs /with-timestamps auto-alignment, cast-wide assetTask edit, Gen-4 batch refStory assets, and selfhost .align.json storage).');
