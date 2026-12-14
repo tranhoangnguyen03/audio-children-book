@@ -78,7 +78,8 @@ export async function workerAction(env:any,action:string,input:any){
      const prevPage=prevVersion?.story?.renderer==='paper-layers'&&prevVersion.story.pages?.[request.page-1]?prevVersion.story.pages[request.page-1]:null;
      const refPages=[...protoPages,...(prevPage?[prevPage]:[])];
      if(refPages.length){
-      const refStory=validateStory({title:{en:d.title,vi:d.title},description:{en:'Visual continuity references',vi:'Visual continuity references'},renderer:'paper-layers',pages:refPages});
+      const refAssets={...(protoVisual?.assets||{}),...(prevVersion?.story?.assets||{})};
+      const refStory=validateStory({title:{en:d.title,vi:d.title},description:{en:'Visual continuity references',vi:'Visual continuity references'},renderer:'paper-layers',...(Object.keys(refAssets).length?{assets:refAssets}:{}),pages:refPages});
       if(!input.frames)return {needsFrames:true,story:refStory};
       referenceFrames=[];
       for(let i=0;i<refPages.length;i++){

@@ -386,4 +386,53 @@ try {
   globalThis.fetch = origFetch;
 }
 
-console.log('PASS: integrated R&D 01+02+03 (assets, joints/hinges, speech cues, ElevenLabs /with-timestamps auto-alignment, and cast-wide assetTask edit with 0 regenerated clips).');
+// 5. Regression: batches continuity refStory must carry prototypeStory.assets (fixes Gen-4 "Layer references unknown asset" crash)
+{
+  const gen4Draft = (await req('drafts', 'POST', { title: 'Gen-4 Asset Batch Ref Test', idea: 'Test batch continuity frames with shared assets.' })).data;
+  const savedBrief = (await req(`drafts/${gen4Draft.id}/brief`, 'PUT', {
+    briefRevision: gen4Draft.brief_revision,
+    brief: {
+      idea: 'Test batch continuity frames with shared assets.',
+      studio: {
+        scriptPages: {
+          0: { title: 'Page 1', en: ['The wolf knocked on the door.', 'Inside waited Grandma.'], vi: ['Sói gõ cửa nhà bà.', 'Bên trong là bà đang chờ.'] },
+        },
+        scenePages: {
+          0: { start: 'Wolf at door', action: 'Knocks', target: 'Door', trigger: 'Tap', result: 'Grandma waits' },
+        },
+        visual: {
+          material: 'Matte paper',
+          characters: 'Wolf with scarf',
+          palette: ['#f2e4c7', '#6c7278'],
+          prototypes: [],
+          prototypeStory: integratedStory,
+          qa: { status: 'passed' },
+        },
+        decisions: {
+          story: { status: 'accepted' },
+          scenes: { status: 'accepted' },
+          style: { status: 'accepted' },
+        },
+      },
+    },
+  })).data;
+  const enqBatch = await req(`drafts/${gen4Draft.id}/jobs`, 'POST', {
+    requestId: 'rd-integrated-batch-ref-assets-01',
+    stage: 'batches',
+    briefRevision: savedBrief.brief_revision,
+    page: 0,
+    message: '',
+  });
+  assert.equal(enqBatch.status, 202, JSON.stringify(enqBatch));
+  env.isWorker = true;
+  const workerHeaders = { Authorization: 'Bearer ' + env.STUDIO_WORKER_KEY };
+  const lease = (await req('worker/claim', 'POST', {}, workerHeaders)).data;
+  assert.equal(lease.id, enqBatch.data.id);
+  const adv = (await req('worker/advance', 'POST', lease, workerHeaders)).data;
+  env.isWorker = false;
+  assert.equal(adv.needsFrames, true, 'Batch job should request continuity frames without failing unknown asset validation');
+  assert.ok(adv.story?.assets?.wolfBody, 'Continuity refStory must include prototypeStory.assets');
+  assert.ok(adv.story?.assets?.wolfPaw, 'Continuity refStory must include all prototypeStory.assets');
+}
+
+console.log('PASS: integrated R&D 01+02+03 (assets, joints/hinges, speech cues, ElevenLabs /with-timestamps auto-alignment, cast-wide assetTask edit, and Gen-4 batch reference-frame assets).');
